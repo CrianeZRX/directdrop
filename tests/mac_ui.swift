@@ -5,8 +5,10 @@
 //   mac_ui move <x> <y> <dx> <dy>     在 (x, y) 按住，移动这么远再松开
 //   mac_ui escape                     按 Esc
 //   mac_ui drag <x> <y> <文件>...     从一个小窗口把文件拖到 (x, y)；输出对方接受的操作
+//   mac_ui web <样式>                  打开一个最简单的网页窗口作对照：plain、full（内容延伸到标题栏）、nested（网页外面多一层视图）
 // 坐标原点在屏幕左上角。
 import Cocoa
+import WebKit
 
 let args = CommandLine.arguments
 
@@ -61,6 +63,26 @@ case "move":
     post(.leftMouseUp, CGPoint(x: n[0] + n[2], y: n[1] + n[3]))
 case "escape":
     for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap); usleep(100_000) }
+case "web":
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let r = NSRect(x: 0, y: 0, width: 600, height: 420)
+    let w = NSWindow(contentRect: r, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    if args[2] != "plain" { w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true }
+    let web = WKWebView(frame: r)
+    if args[2] == "nested" {
+        let box = NSView(frame: r)
+        web.autoresizingMask = [.width, .height]
+        box.addSubview(web)
+        w.contentView = box
+    } else {
+        w.contentView = web
+    }
+    web.loadHTMLString("<body style='background:#eef;font:40px sans-serif;padding:80px 30px'>对照网页 Reference</body>", baseURL: nil)
+    w.center()
+    w.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    app.run()
 case "drag":
     let to = CGPoint(x: Double(args[2])!, y: Double(args[3])!)
     let app = NSApplication.shared

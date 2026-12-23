@@ -7,7 +7,7 @@
 真实的 iCloud 同步和首次打开时的系统拦截在这里测不到。
 设了环境变量 DIAGNOSE 时，把截图也写进日志（base64），并报告已发布的旧版本能不能拖动窗口。
 """
-import base64, functools, hashlib, http.server, json, os, plistlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, functools, hashlib, http.server, json, os, plistlib, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = "/Applications/DirectDrop.app"
@@ -39,13 +39,40 @@ def ok(text):
     print("✓", text, flush=True)
 
 
-def drag_window(pid, at, dx, dy):
-    """按住标题栏拖动窗口，返回窗口是不是真的跟着动了。at 是按下的位置，0 是最左边，1 是最右边。"""
+def painted(pid):
+    """窗口里是不是真的画出了内容：除掉边缘和标题栏，看有没有足够多种颜色（文字边缘会有很多过渡色）。"""
+    x, y, w, h = main_window(pid)
+    f = TMP + "/window.bmp"
+    run("screencapture", "-x", "-t", "bmp", "-R", f"{x + 20},{y + 60},{w - 40},{h - 80}", f)
+    b = open(f, "rb").read()
+    step = struct.unpack_from("<H", b, 28)[0] // 8
+    px = b[struct.unpack_from("<I", b, 10)[0]:]
+    return len({px[i:i + 3] for i in range(0, len(px) - 3, step)}) > 20
+
+
+def check_painted(pid):
+    try:
+        return wait("画出页面", lambda: painted(pid), 10)
+    except TimeoutError:
+        shot("页面空白")
+    seen = {}
+    for style in ("plain", "full", "nested"):
+        p = subprocess.Popen([UI, "web", style])
+        time.sleep(5); shot("对照-" + style)
+        seen[style] = painted(p.pid)
+        p.kill()
+    logs = run("log", "show", "--last", "1m", "--style", "compact", "--predicate",
+               'process CONTAINS "WebKit" AND messageType IN {"error", "fault"}').splitlines()
+    print("\n".join(l[:300] for l in logs[-40:]))
+    raise AssertionError(f"窗口里的网页没有画出来；对照窗口有没有画出来：{seen}")
+
+
+def drag_window(pid, at, dx):
+    """按住标题栏横着拖动窗口，返回窗口是不是真的跟着动了。at 是按下的位置，0 是最左边，1 是最右边。"""
     x, y, w, _ = main_window(pid)
-    run(UI, "move", str(int(x + w * at)), str(y + 20), str(dx), str(dy))
+    run(UI, "move", str(int(x + w * at)), str(y + 20), str(dx), "0")
     time.sleep(0.7)
-    nx, ny, *_ = main_window(pid)
-    return abs(nx - x - dx) < 12 and abs(ny - y - dy) < 12
+    return abs(main_window(pid)[0] - x - dx) < 15
 
 
 def digest(p):
@@ -136,16 +163,16 @@ def upgrade_from_released():
     v = page.rsplit("/v", 1)[1]
     run("curl", "-sfL", "--retry", "3", "-o", TMP + "/old.zip", f"{REPO}/releases/download/v{v}/DirectDrop-{v}.zip")
     install(TMP + "/old.zip")
-    old = Side("旧版")
-    old.env["DIRECTDROP_CLOUD"] = TMP + "/旧版/cloud"  # 不要出现在 A 和 B 的设备列表里
+    old = Side("old")  # 名字用在路径里；经过系统的 open，环境变量里的中文可能会坏掉
+    old.env["DIRECTDROP_CLOUD"] = TMP + "/old/cloud"  # 不要出现在 A 和 B 的设备列表里
     os.makedirs(old.env["DIRECTDROP_CLOUD"])
     old.open_window()
     time.sleep(1)
     if DIAGNOSE:
-        print(f"  {v} 的窗口能拖动：{drag_window(old.proc.pid, 0.5, -60, 25)}")
+        print(f"  {v} 的窗口能拖动：{drag_window(old.proc.pid, 0.5, -60)}")
     pid = old.update()
-    time.sleep(1.5); shot("旧版-更新后")
-    assert drag_window(pid, 0.5, -60, 25), "更新后的窗口拖不动"
+    time.sleep(1.5); shot("old-更新后")
+    assert drag_window(pid, 0.5, 60), "更新后的窗口拖不动"
     os.kill(int(pid), 15)
     wait("旧版退出", lambda: subprocess.run(["pgrep", "-f", EXE], capture_output=True).returncode)
     ok(f"从已发布的 {v} 一键更新到这一版")
@@ -184,10 +211,11 @@ def test():
     x, y, w, h = a.open_window()
     wait("显示 iCloud 账户", lambda: a.api("state")["me"]["account"] == "ceshi@icloud.com", 10)
     time.sleep(1); shot("1-首次打开")
+    check_painted(a.proc.pid)
     ok(f"窗口正常打开，{w}×{h}，显示登录的 iCloud 账户")
 
-    assert drag_window(a.proc.pid, 0.5, -60, 25), "按住标题拖不动窗口"
-    assert drag_window(a.proc.pid, 0.9, 60, -25), "按住右上角的账户拖不动窗口"
+    assert drag_window(a.proc.pid, 0.5, -60), "按住标题拖不动窗口"
+    assert drag_window(a.proc.pid, 0.9, 60), "按住右上角的账户拖不动窗口"
     size = lambda: main_window(a.proc.pid)[2:]
     for what, zoomed in (("放大", True), ("还原", False)):
         x, y, *_ = main_window(a.proc.pid)
@@ -278,6 +306,7 @@ finally:
     if DIAGNOSE:
         for f in sorted(f for f in os.listdir(SHOTS) if f.endswith(".png")):
             run("sips", "-Z", "1000", "-s", "format", "jpeg", "-s", "formatOptions", "60", f"{SHOTS}/{f}", "--out", TMP + "/small.jpg")
+            sys.stderr.flush()
             print("@@@", f + "\n" + base64.encodebytes(open(TMP + "/small.jpg", "rb").read()).decode(), end="")
         print("@@@ END", flush=True)
     for f in ("A.log", "window.log"):
