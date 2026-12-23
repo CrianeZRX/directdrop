@@ -3,6 +3,7 @@
 
   python3 tests/run.py            全部
   python3 tests/run.py resume_net 指定用例
+  python3 tests/run.py --part 1/3 只跑其中一份（分给几台机器同时跑）
 """
 import concurrent.futures as cf, os, stat, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -88,7 +89,7 @@ def t_resume_net():
         progress(l, "B", tid, 0.3)
         l.sh("ip netns exec @natA iptables -I FORWARD -j DROP; ip netns exec @natB iptables -I FORWARD -j DROP")
         l.wait(lambda: l.transfer("A", tid)["status"] == "waiting", 25, "发现断线")
-        assert l.transfer("B", tid)["status"] == "waiting"
+        l.wait(lambda: l.transfer("B", tid)["status"] == "waiting", 25, "对方也发现断线")
         kept = l.transfer("B", tid)["done"]
         l.sh("ip netns exec @natA iptables -D FORWARD 1; ip netns exec @natB iptables -D FORWARD 1")
         _, back = l.wait(lambda: l.transfer("A", tid)["status"] == "active", 30, "恢复传输")
@@ -267,6 +268,9 @@ if __name__ == "__main__":
         print(CASES[sys.argv[2]]() or "")
         sys.exit()
     names = sys.argv[1:] or list(CASES)
+    if names[0] == "--part":
+        i, n = map(int, names[1].split("/"))
+        names = list(CASES)[i - 1::n]
     def one(n):
         t = time.time()
         r = subprocess.run([sys.executable, __file__, "--one", n], capture_output=True, text=True)

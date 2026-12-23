@@ -46,3 +46,9 @@ func freeSpace(dir string) (int64, error) {
 
 func platformLoginItem() (can, on bool) { return true, false }
 func platformSetLoginItem(bool) error   { return nil }
+
+func platformProxySettings() string { return "" }
+func platformCanUpdate() bool       { return false }
+func platformInstallUpdate(string, bool, func(string) error) error {
+	return errors.New("not supported")
+}

@@ -22,6 +22,7 @@
   let state = null;
   let held = null; // 有多台设备时，等用户决定发给谁的文件
   let readySent = false;
+  let skipped = ''; // 用户点了“以后再说”的版本，下次打开应用再提示
 
   // ---- 小工具 ----
   function h(tag, props, ...kids) {
@@ -157,6 +158,7 @@
     },
     send,
     setDest(path) { api('set-dest', { path }); },
+    checkUpdate, // 菜单里的“检查更新…”
   };
 
   // ---- 另一台 Mac ----
@@ -247,6 +249,39 @@
   document.addEventListener('click', () => {
     for (const m of document.querySelectorAll('.menu')) m.hidden = true;
   });
+
+  // ---- 新版本 ----
+  async function checkUpdate() {
+    skipped = '';
+    toast('正在检查更新…');
+    const up = await api('update-check');
+    if (!up) return;
+    if (up.state) { $('toast').hidden = true; if (state) render(state); }
+    else toast(`已经是最新版本（${state.me.version}）`);
+  }
+  function renderUpdate(up) {
+    const box = $('update');
+    box.hidden = !up.state || (up.state === 'available' && skipped === up.version);
+    if (box.hidden) return;
+    const failed = up.state === 'failed', idle = failed || up.state === 'available';
+    box.classList.toggle('failed', failed);
+    text($('up-title'), failed ? '没能完成更新' : `新版本 ${up.version}`);
+    text($('up-text'), {
+      available: up.canInstall ? '没传完的文件会在重新打开后接着传。' : '可以下载了。',
+      downloading: `正在下载… ${up.percent}%`,
+      installing: '正在安装…',
+      restarting: '马上重新打开…',
+      failed: up.error,
+    }[up.state]);
+    text($('up-go'), failed ? '再试一次' : up.canInstall ? '更新并重新打开' : '打开下载页');
+    text($('up-notes'), failed ? '打开下载页' : '更新内容');
+    $('up-go').hidden = $('up-notes').hidden = $('up-later').hidden = !idle;
+    $('up-later').hidden = up.state !== 'available';
+  }
+  $('up-later').innerHTML = ICON.x;
+  $('up-later').addEventListener('click', () => { skipped = state.me.update.version; $('update').hidden = true; });
+  $('up-notes').addEventListener('click', () => api('update-page'));
+  $('up-go').addEventListener('click', () => api(state.me.update.canInstall ? 'update' : 'update-page'));
 
   // ---- 传输 ----
   const ACTIONS = {
@@ -345,6 +380,8 @@
     const banner = $('banner');
     banner.hidden = !me.cloudErr;
     if (me.cloudErr) { banner.textContent = ''; banner.append(h('b', null, '需要处理'), me.cloudErr); }
+
+    renderUpdate(me.update);
 
     $('setup').hidden = peers.length > 0;
     if (!peers.length) {

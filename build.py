@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """打包 DirectDrop.app（Intel + Apple 芯片通用），在 macOS、Linux 上都能运行。
 
-    python3 build.py
+    python3 build.py [版本号]
 
-需要 Go。签名：macOS 上用系统自带的 codesign；其他系统用 rcodesign
+不写版本号时用最近的 git 标签。需要 Go。签名：macOS 上用系统自带的 codesign；其他系统用 rcodesign
 （https://github.com/indygreg/apple-platform-rs，放进 PATH 或用环境变量 RCODESIGN 指定）。
 这里做的是“本地签名”（ad-hoc），没有 Apple 开发者账号也能用；首次打开时需要在
 系统设置里点一次“仍要打开”，见 README。
@@ -21,15 +21,32 @@ def run(*cmd, **kw):
 
 
 def version():
-    src = open(os.path.join(ROOT, "engine", "main.go"), encoding="utf-8").read()
-    return re.search(r'version\s*=\s*"([^"]+)"', src).group(1)
+    v = sys.argv[1] if len(sys.argv) > 1 else subprocess.run(
+        ["git", "describe", "--tags", "--abbrev=0", "--match", "v*"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    v = v.removeprefix("v") or "0.0.0"
+    if not re.fullmatch(r"\d+\.\d+\.\d+", v):
+        sys.exit(f"版本号要写成 1.2.3 的样子，不能是 {v}")
+    return v
 
 
-def build(goarch):
+def build(goarch, v):
     out = os.path.join(DIST, "directdrop-" + goarch)
     env = dict(os.environ, GOOS="darwin", GOARCH=goarch, CGO_ENABLED="0")
-    run("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, ".", cwd=os.path.join(ROOT, "engine"), env=env)
+    run("go", "build", "-trimpath", f"-ldflags=-s -w -X main.version={v}", "-o", out, ".", cwd=os.path.join(ROOT, "engine"), env=env)
     return out
+
+
+def min_macos(path):
+    """编译出来的程序要求的最低 macOS 版本（由 Go 决定，写进 Info.plist 时要一致）。"""
+    b = open(path, "rb").read(65536)
+    pos = 32
+    for _ in range(struct.unpack_from("<I", b, 16)[0]):
+        cmd, size = struct.unpack_from("<II", b, pos)
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            v = struct.unpack_from("<I", b, pos + 12)[0]
+            return f"{v >> 16}.{v >> 8 & 255}"
+        pos += size
+    sys.exit(f"{path} 里没有最低系统版本")
 
 
 def universal(slices, out):
@@ -85,12 +102,13 @@ def main():
     shutil.rmtree(DIST, ignore_errors=True)
     for sub in ("Contents/MacOS", "Contents/Resources/zh-Hans.lproj"):
         os.makedirs(os.path.join(APP, sub))
-    slices = [(build(a), cpu, subtype) for a, cpu, subtype in ARCHES]
+    slices = [(build(a, v), cpu, subtype) for a, cpu, subtype in ARCHES]
     universal(slices, os.path.join(APP, "Contents/MacOS/DirectDrop"))
+    macos = min_macos(slices[0][0])
     for p, _, _ in slices:
         os.remove(p)
     pk = os.path.join(ROOT, "packaging")
-    plist = open(os.path.join(pk, "Info.plist"), encoding="utf-8").read().replace("@VERSION@", v)
+    plist = open(os.path.join(pk, "Info.plist"), encoding="utf-8").read().replace("@VERSION@", v).replace("@MACOS@", macos)
     open(os.path.join(APP, "Contents/Info.plist"), "w", encoding="utf-8").write(plist)
     open(os.path.join(APP, "Contents/PkgInfo"), "w").write("APPL????")
     shutil.copy(os.path.join(pk, "AppIcon.icns"), os.path.join(APP, "Contents/Resources/AppIcon.icns"))

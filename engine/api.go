@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -71,6 +72,8 @@ type uiMe struct {
 	CanLogin  bool   `json:"canLogin"`
 	Native    bool   `json:"native"`
 	Version   string `json:"version"`
+
+	Update uiUpdate `json:"update"`
 }
 
 type uiPeer struct {
@@ -100,6 +103,7 @@ func (n *Node) snapshot() uiState {
 		Dest: n.cfg.get().Dest, Native: n.native, Version: version,
 	}
 	n.mu.Unlock()
+	st.Me.Update = n.update.ui()
 	st.Me.DestShort = st.Me.Dest
 	if h, err := os.UserHomeDir(); err == nil && strings.HasPrefix(st.Me.Dest, h+"/") {
 		st.Me.DestShort = "~" + strings.TrimPrefix(st.Me.Dest, h)
@@ -274,6 +278,23 @@ func (a *apiServer) action(w http.ResponseWriter, r *http.Request) {
 		} else if err = a.n.cloud.remove(q.ID); err == nil {
 			a.n.forgetPeer(q.ID)
 		}
+	case "update-check":
+		if e := a.n.update.check(r.Context()); e != nil {
+			log.Printf("检查更新: %v", e)
+			err = errors.New("暂时连不上 GitHub，请稍后再试")
+		}
+		result = a.n.update.ui()
+	case "update":
+		// 有窗口时由外壳退出整个应用；浏览器界面下没有外壳，引擎自己退出。
+		err = a.n.update.install(a.n.ctx, func() {
+			if !a.n.isNative() {
+				time.AfterFunc(time.Second, a.quit)
+			}
+		})
+	case "update-notified":
+		a.n.update.notified()
+	case "update-page":
+		err = platformOpen(a.n.update.page())
 	case "quit":
 		defer time.AfterFunc(200*time.Millisecond, a.quit)
 	default:

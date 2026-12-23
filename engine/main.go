@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-var version = "1.0.0"
+// 版本号在打包时由 build.py 填入（来自 git 标签）。
+const devVersion = "0.0.0"
+
+var version = "0.0.0"
 
 // 国内外都有，任意两台能用就够了。这些服务器只会告诉我们“你的公网地址是什么”，不经手任何文件。
 var defaultStun = []string{
@@ -87,12 +90,14 @@ func runEngine(native bool) error {
 		native: native, home: home, peers: map[string]*peer{}, nat: "unknown", ctx: ctx,
 	}
 	n.xfer = newTransfers(n, home)
+	n.update = newUpdater(n)
 	log.Printf("DirectDrop %s 启动，本机 %s (%s)", version, n.name, n.id[:8])
 	if err := n.start(ctx); err != nil {
 		return err
 	}
 	n.loadPeers()
 	go n.xfer.loop()
+	go n.update.loop(ctx)
 	go func() {
 		// 现在就碰一下接收文件夹：系统的授权提示会在用户面前弹出，
 		// 而不是等文件传到一半、电脑前没人的时候。
@@ -142,6 +147,7 @@ func watchParent(url string, n *Node, stop func()) {
 		switch strings.TrimSpace(line) {
 		case "ready":
 			ready = true
+			log.Printf("窗口已就绪")
 		case "quit":
 			stop()
 			return

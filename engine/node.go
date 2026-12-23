@@ -79,6 +79,7 @@ type Node struct {
 	stun    []string
 	hub     *hub
 	xfer    *transfers
+	update  *updater
 	tlsCert tls.Certificate
 	ctx     context.Context
 	home    string
@@ -742,4 +743,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+func (n *Node) isNative() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.native
 }

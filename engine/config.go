@@ -20,6 +20,8 @@ type Config struct {
 	Port     int    `json:"port"`     // 固定端口，重启后 NAT 映射更容易保持
 	Dest     string `json:"dest"`     // 接收目录
 	LoginSet bool   `json:"loginSet"` // 已经替用户打开过一次“开机自动启动”
+
+	UpdateNotified string `json:"updateNotified,omitempty"` // 已经发过系统通知的新版本
 }
 
 type configStore struct {
@@ -81,6 +83,13 @@ func (s *configStore) setDest(dest string) error {
 	defer s.mu.Unlock()
 	s.c.Dest = dest
 	return s.save()
+}
+
+func (s *configStore) setUpdateNotified(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.c.UpdateNotified = v
+	s.save()
 }
 
 func (s *configStore) markLoginSet() {

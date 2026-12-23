@@ -110,6 +110,17 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 }
 .banner b { color: var(--warn); margin-right: 6px; }
 
+/* ---- 新版本 ---- */
+.update {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 16px; padding: 8px 8px 8px 14px;
+  border-radius: 10px; background: var(--accent-soft);
+}
+.update p { flex: 1; min-width: 0; }
+.update b { margin-right: 8px; }
+.update span { color: var(--text2); }
+.update.failed { background: var(--danger-soft); }
+
 /* ---- 首次使用 ---- */
 .setup { padding: 28px 4px 8px; max-width: 520px; }
 .setup h1 { font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; }

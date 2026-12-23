@@ -201,3 +201,64 @@ func platformSetLoginItem(on bool) error {
 </dict></plist>
 `), 0o644)
 }
+
+// ---- 更新 ----
+
+func platformProxySettings() string { return output(3*time.Second, "/usr/sbin/scutil", "--proxy") }
+
+func platformCanUpdate() bool {
+	app := bundlePath()
+	return app != "" && !strings.Contains(app, "/AppTranslocation/") &&
+		unix.Access(filepath.Dir(app), unix.W_OK) == nil && unix.Access(app, unix.W_OK) == nil
+}
+
+// platformInstallUpdate 用新版本替换正在运行的应用，并安排它在当前应用退出后打开。
+// 先在旁边准备好并核对完，最后只做两次改名；中途失败时旧版本原样保留。
+func platformInstallUpdate(version string, native bool, download func(zip string) error) error {
+	app := bundlePath()
+	dir, err := os.MkdirTemp(filepath.Dir(app), ".DirectDrop-update-")
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			os.RemoveAll(dir)
+		}
+	}()
+	zip := filepath.Join(dir, "new.zip")
+	if err := download(zip); err != nil {
+		return err
+	}
+	if err := exec.Command("/usr/bin/ditto", "-x", "-k", zip, filepath.Join(dir, "new")).Run(); err != nil {
+		return errors.New("安装包解压失败")
+	}
+	fresh := filepath.Join(dir, "new", "DirectDrop.app")
+	if err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", fresh).Run(); err != nil {
+		return errors.New("安装包不完整，已放弃")
+	}
+	info := func(key string) string {
+		return output(5*time.Second, "/usr/bin/plutil", "-extract", key, "raw", filepath.Join(fresh, "Contents/Info.plist"))
+	}
+	if info("CFBundleIdentifier") != bundleID || info("CFBundleShortVersionString") != version {
+		return errors.New("安装包和版本号对不上，已放弃")
+	}
+	old := filepath.Join(dir, "old.app")
+	if err := os.Rename(app, old); err != nil {
+		return errors.New("系统不允许替换应用，请到下载页手动更新")
+	}
+	if err := os.Rename(fresh, app); err != nil {
+		os.Rename(old, app)
+		return errors.New("系统不允许替换应用，请到下载页手动更新")
+	}
+	keep = true // 旧版本还在运行，由下面的脚本等它退出后清理
+	pid := os.Getpid()
+	if native {
+		pid = os.Getppid()
+	}
+	cmd := exec.Command("/bin/sh", "-c",
+		`i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done; rm -rf "$2"; exec /usr/bin/open "$3"`,
+		"sh", strconv.Itoa(pid), dir, app)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
+}

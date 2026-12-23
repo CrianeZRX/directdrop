@@ -11,6 +11,13 @@
 <main id="app">
   <div id="banner" class="banner" role="alert" hidden></div>
 
+  <div id="update" class="update" role="status" hidden>
+    <p><b id="up-title"></b><span id="up-text"></span></p>
+    <button type="button" class="btn link" id="up-notes">更新内容</button>
+    <button type="button" class="btn primary" id="up-go"></button>
+    <button type="button" class="btn quiet icon" id="up-later" aria-label="以后再说" title="以后再说"></button>
+  </div>
+
   <section id="setup" class="setup" hidden>
     <h1>在另一台 Mac 上也打开 DirectDrop</h1>
     <p class="lead">只要两台 Mac 登录的是同一个 Apple 账户，并且打开了 iCloud 云盘，它们就会自动找到对方。不用填地址，也不用配对。</p>

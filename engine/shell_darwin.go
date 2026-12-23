@@ -199,6 +199,10 @@ func (s *shell) registerClasses() {
 	delegate := must(objc.RegisterClass("DDDelegate", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
 		m("ddDrain:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { s.drain() }),
 		m("ddShow:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { s.show() }),
+		m("ddUpdate:", func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			s.show()
+			s.js("dd.checkUpdate")
+		}),
 		m("ddOpenDest:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go s.post("open-dest", nil) }),
 		m("applicationShouldHandleReopen:hasVisibleWindows:", func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool {
 			s.show()
@@ -335,7 +339,8 @@ func (s *shell) buildMenu(app objc.ID) {
 	bar := newMenu("")
 	for _, m := range []objc.ID{
 		newMenu("DirectDrop",
-			menuItem("关于 DirectDrop", "orderFrontStandardAboutPanel:", "", 0), 0,
+			menuItem("关于 DirectDrop", "orderFrontStandardAboutPanel:", "", 0),
+			menuItem("检查更新…", "ddUpdate:", "", s.delegate), 0,
 			menuItem("隐藏 DirectDrop", "hide:", "h", 0), 0,
 			menuItem("退出 DirectDrop", "terminate:", "q", 0)),
 		newMenu("编辑",
@@ -361,7 +366,8 @@ func (s *shell) buildStatusItem() {
 	it.Send(sel("setMenu:"), newMenu("",
 		s.statusLine, 0,
 		menuItem("打开 DirectDrop", "ddShow:", "", s.delegate),
-		menuItem("打开接收文件夹", "ddOpenDest:", "", s.delegate), 0,
+		menuItem("打开接收文件夹", "ddOpenDest:", "", s.delegate),
+		menuItem("检查更新…", "ddUpdate:", "", s.delegate), 0,
 		menuItem("退出", "terminate:", "", 0)))
 	s.status = it
 	s.setStatus("bolt.horizontal", "", "正在启动…")
@@ -593,6 +599,15 @@ func (s *shell) watchState() {
 		r.Body.Close()
 		if err != nil {
 			continue
+		}
+		switch up := st.Me.Update; {
+		case up.State == upRestarting:
+			// 新版本已经替换好，退出后会自动打开。
+			s.onMain(func() { class("NSApplication").Send(sel("sharedApplication")).Send(sel("terminate:"), objc.ID(0)) })
+			return
+		case up.State == upAvailable && !up.Notified:
+			s.post("update-notified", nil)
+			s.onMain(func() { notify("DirectDrop 有新版本 "+up.Version, "打开 DirectDrop，点一下就能更新") })
 		}
 		icon, text, line := summarize(st)
 		s.onMain(func() { s.setStatus(icon, text, line) })
