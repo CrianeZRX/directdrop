@@ -25,7 +25,11 @@ func TestLinkCode(t *testing.T) {
 			t.Errorf("%q: %v", s, err)
 		}
 	}
-	for _, s := range []string{"", "你好", "DirectDrop", "DirectDrop-", code[:len(code)-9], code[:40] + "A" + code[41:], strings.ToLower(code)} {
+	flip := "A" // 改掉一个字符；它本来就是 A 的话换成 B
+	if code[40] == 'A' {
+		flip = "B"
+	}
+	for _, s := range []string{"", "你好", "DirectDrop", "DirectDrop-", code[:len(code)-9], code[:40] + flip + code[41:], strings.ToLower(code)} {
 		if _, err := decodeLink(s); err == nil {
 			t.Errorf("不该接受 %q", s)
 		}
