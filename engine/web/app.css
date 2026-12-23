@@ -74,6 +74,13 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
   padding: 52px 24px 0;
 }
 .web .titlebar { display: none; }
+.account {
+  position: fixed; top: 0; right: 18px; height: 38px; max-width: calc(50% - 70px);
+  display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text2);
+}
+.account svg { width: 14px; height: 14px; }
+.account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web .account { height: 30px; }
 .web #app { padding-top: 28px; max-width: 760px; margin: 0 auto; }
 
 /* ---- 按钮 ---- */

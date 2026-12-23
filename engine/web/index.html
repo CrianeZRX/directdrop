@@ -8,6 +8,7 @@
 </head>
 <body>
 <div class="titlebar" aria-hidden="true">DirectDrop</div>
+<div id="account" class="account" hidden></div>
 <main id="app">
   <div id="banner" class="banner" role="alert" hidden></div>
 
@@ -22,8 +23,8 @@
     <h1>在另一台 Mac 上也打开 DirectDrop</h1>
     <p class="lead">只要两台 Mac 登录的是同一个 Apple 账户，并且打开了 iCloud 云盘，它们就会自动找到对方。不用填地址，也不用配对。</p>
     <ol class="steps">
-      <li id="step-me"><span class="mark"></span><div><b></b><span></span></div></li>
-      <li id="step-them"><span class="mark"></span><div><b>等待另一台 Mac</b><span>在那台 Mac 上安装并打开 DirectDrop，通常不到一分钟就会出现在这里。</span></div></li>
+      <li id="step-me"><span class="mark"></span><div><b></b><span></span> <button type="button" class="btn link" id="see-account" hidden>查看是哪个账户</button></div></li>
+      <li id="step-them"><span class="mark"></span><div><b>等待另一台 Mac</b><span id="wait-text"></span></div></li>
     </ol>
   </section>
 

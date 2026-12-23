@@ -92,6 +92,7 @@ type Node struct {
 	published   Device
 	publishedAt time.Time
 	cloudErr    string
+	account     string // 登录的 iCloud 账户；读不到时为空
 	netSig      string
 }
 

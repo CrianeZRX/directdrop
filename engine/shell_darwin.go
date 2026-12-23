@@ -203,6 +203,7 @@ func (s *shell) registerClasses() {
 			s.show()
 			s.js("dd.checkUpdate")
 		}),
+		m("ddAccount:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go s.post("open-account", nil) }),
 		m("ddOpenDest:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go s.post("open-dest", nil) }),
 		m("applicationShouldHandleReopen:hasVisibleWindows:", func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool {
 			s.show()
@@ -268,6 +269,27 @@ func (s *shell) registerClasses() {
 		s.js("dd.dragOver", p.X, p.Y)
 		return 1 // NSDragOperationCopy
 	}
+	// 网页铺到了标题栏下面，会吃掉那里的鼠标事件，窗口就拖不动了。
+	// 所以在网页最上面盖一条透明的视图，专门用来拖动窗口。
+	must(objc.RegisterClass("DDDragStrip", objc.GetClass("NSView"), nil, nil, []objc.MethodDef{
+		m("mouseDownCanMoveWindow", func(_ objc.ID, _ objc.SEL) bool { return false }), // 由下面的 mouseDown: 处理
+		m("acceptsFirstMouse:", func(_ objc.ID, _ objc.SEL, _ objc.ID) bool { return true }),
+		m("mouseDown:", func(v objc.ID, _ objc.SEL, e objc.ID) {
+			w := v.Send(sel("window"))
+			if objc.Send[int](e, sel("clickCount")) != 2 {
+				w.Send(sel("performWindowDragWithEvent:"), e)
+				return
+			}
+			// 双击标题栏：按用户在系统设置里选的来。
+			switch goString(class("NSUserDefaults").Send(sel("standardUserDefaults")).Send(sel("stringForKey:"), nsString("AppleActionOnDoubleClick"))) {
+			case "Minimize":
+				w.Send(sel("performMiniaturize:"), objc.ID(0))
+			case "None":
+			default:
+				w.Send(sel("performZoom:"), objc.ID(0))
+			}
+		}),
+	}))
 	must(objc.RegisterClass("DDWebView", objc.GetClass("WKWebView"), nil, nil, []objc.MethodDef{
 		m("draggingEntered:", func(_ objc.ID, _ objc.SEL, info objc.ID) uint { return hover(info) }),
 		m("draggingUpdated:", func(_ objc.ID, _ objc.SEL, info objc.ID) uint { return hover(info) }),
@@ -286,6 +308,8 @@ func (s *shell) registerClasses() {
 }
 
 // ---- 窗口和菜单 ----
+
+const stripHeight = 48 // 窗口顶部可以拖动的高度；页面在这个范围里不放按钮（见 app.css 的 #app）
 
 func (s *shell) buildWindow() {
 	const style = 1 | 2 | 4 | 8 | 1<<15 // 标题、关闭、最小化、缩放、内容延伸到标题栏
@@ -310,6 +334,17 @@ func (s *shell) buildWindow() {
 	web.Send(sel("registerForDraggedTypes:"), types)
 	w.Send(sel("setContentView:"), web)
 	s.window, s.web = w, web
+
+	size := objc.Send[nsRect](web, sel("bounds")).Size
+	strip := nsRect{Size: nsSize{W: size.W, H: stripHeight}}
+	mask := uint(2 | 32) // 宽度跟随窗口，贴住上边
+	if !objc.Send[bool](web, sel("isFlipped")) {
+		strip.Origin.Y = size.H - stripHeight
+		mask = 2 | 8
+	}
+	drag := class("DDDragStrip").Send(sel("alloc")).Send(sel("initWithFrame:"), strip)
+	drag.Send(sel("setAutoresizingMask:"), mask)
+	web.Send(sel("addSubview:"), drag) // 放在网页里面，拖文件到这一条上时仍由网页接收
 }
 
 func menuItem(title, action, key string, target objc.ID) objc.ID {
@@ -340,7 +375,8 @@ func (s *shell) buildMenu(app objc.ID) {
 	for _, m := range []objc.ID{
 		newMenu("DirectDrop",
 			menuItem("关于 DirectDrop", "orderFrontStandardAboutPanel:", "", 0),
-			menuItem("检查更新…", "ddUpdate:", "", s.delegate), 0,
+			menuItem("检查更新…", "ddUpdate:", "", s.delegate),
+			menuItem("查看 iCloud 账户…", "ddAccount:", "", s.delegate), 0,
 			menuItem("隐藏 DirectDrop", "hide:", "h", 0), 0,
 			menuItem("退出 DirectDrop", "terminate:", "q", 0)),
 		newMenu("编辑",

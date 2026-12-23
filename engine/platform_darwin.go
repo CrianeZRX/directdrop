@@ -262,3 +262,15 @@ func platformInstallUpdate(version string, native bool, download func(zip string
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd.Start()
 }
+
+// ---- iCloud 账户 ----
+
+// platformAccount 读出登录的 iCloud 账户。系统没有给普通应用提供查询接口，只能读系统自己的偏好设置；
+// macOS 27 起这里不再有账户，新的位置需要“完全磁盘访问权限”，不值得为此索取，所以返回空。
+func platformAccount() string {
+	return parseAccounts(output(5*time.Second, "/usr/bin/defaults", "export", orDefault(os.Getenv("DIRECTDROP_ACCOUNTS"), "MobileMeAccounts"), "-"))
+}
+
+func platformOpenAccountSettings() error {
+	return exec.Command("/usr/bin/open", "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings").Run()
+}

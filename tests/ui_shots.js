@@ -8,7 +8,7 @@ const out = process.argv[2] || '/tmp/dd-shots';
 const scale = Number(process.argv[3] || 1);
 const now = Date.now();
 
-const me = { name: '小雨的 MacBook Pro', kind: 'laptop', nat: 'cone', cloudErr: '', published: true,
+const me = { name: '小雨的 MacBook Pro', kind: 'laptop', nat: 'cone', cloudErr: '', published: true, account: 'xiaoyu.chen@icloud.com',
   dest: '/Users/yu/Downloads/DirectDrop', destShort: '~/Downloads/DirectDrop', login: true, canLogin: true, native: true, version: '1.0.0', update: { state: '' } };
 const update = (o) => Object.assign({}, me, { update: Object.assign({ state: 'available', version: '1.2.0', percent: 0, canInstall: true }, o) });
 const imac = { id: 'a1', name: '书房的 iMac', kind: 'desktop', online: true, path: '互联网直连', rtt: 28, lanes: 4, lastSeen: now, hint: '' };
@@ -31,6 +31,7 @@ const STATES = {
   update: { me: update({}), peers: [imac], transfers: busy },
   updating: { me: update({ state: 'downloading', percent: 43 }), peers: [imac], transfers: [] },
   upfail: { me: update({ state: 'failed', error: '系统不允许替换应用，请到下载页手动更新' }), peers: [imac], transfers: [] },
+  setup27: { me: Object.assign({}, me, { account: '' }), peers: [], transfers: [] },
   setup: { me: Object.assign({}, me), peers: [], transfers: [] },
   nocloud: { me: Object.assign({}, me, { published: false, cloudErr: '找不到 iCloud 云盘。请在 系统设置 → Apple 账户 → iCloud 中打开“iCloud 云盘”' }), peers: [], transfers: [] },
   multi: { me, peers: [imac, air, { id: 'c3', name: '工作室 Mac Studio', kind: 'desktop', online: false, hint: 'connecting', lastSeen: 0 }], transfers: busy.slice(0, 3) },
@@ -40,7 +41,7 @@ const SHOTS = [
   ['idle', 720, 620, 'light'], ['offline', 720, 620, 'light'], ['blocked', 720, 620, 'dark'],
   ['setup', 720, 620, 'light'], ['nocloud', 720, 620, 'light'], ['multi', 720, 620, 'light'], ['multi', 520, 620, 'dark'],
   ['drag', 720, 620, 'light'], ['diag', 720, 620, 'light'], ['web', 900, 640, 'light'],
-  ['update', 720, 620, 'light'], ['update', 520, 460, 'dark'], ['updating', 720, 620, 'dark'], ['upfail', 520, 620, 'light'],
+  ['update', 720, 620, 'light'], ['update', 520, 460, 'dark'], ['updating', 720, 620, 'dark'], ['setup27', 720, 620, 'dark'], ['upfail', 520, 620, 'light'],
 ];
 
 (async () => {
@@ -67,7 +68,7 @@ const SHOTS = [
     const state = STATES[name] || STATES.busy;
     await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(state)}\n\n` }));
     await page.goto(base);
-    await page.waitForSelector(name === 'setup' || name === 'nocloud' ? '#setup:not([hidden])' : '.peer');
+    await page.waitForSelector(name.startsWith('setup') || name === 'nocloud' ? '#setup:not([hidden])' : '.peer');
     if (name === 'drag') await page.evaluate(() => window.dd.dragOver(300, 300));
     if (name === 'diag') { await page.click('#diag-open'); await page.waitForSelector('#diag:not([hidden])'); }
     // 内容不能横向溢出，文字不能被裁到看不见

@@ -98,6 +98,7 @@ func runEngine(native bool) error {
 	n.loadPeers()
 	go n.xfer.loop()
 	go n.update.loop(ctx)
+	go n.accountLoop()
 	go func() {
 		// 现在就碰一下接收文件夹：系统的授权提示会在用户面前弹出，
 		// 而不是等文件传到一半、电脑前没人的时候。

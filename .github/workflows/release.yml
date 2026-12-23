@@ -14,6 +14,10 @@ on:
       version:
         description: 要发布的版本号，例如 1.2.0（留空则只编译和测试）
         required: false
+      diagnose:
+        description: 把 Mac 上的截图也写进日志（排查界面问题时用）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -85,12 +89,16 @@ jobs:
       - run: sudo DD_BIN=/tmp/dd DD_HELPER=/tmp/nethelper python3 tests/run.py --part ${{ matrix.part }}
 
   mac:
-    name: 在 ${{ matrix.os }} 上运行
+    name: 在 ${{ matrix.name }} 上运行
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, macos-15-intel]
+        include:
+          - { name: macOS 27, os: xcode-27 } # GitHub 给 macOS 27 起的名字
+          - { name: macOS 26, os: macos-26 }
+          - { name: macOS 15, os: macos-15 }
+          - { name: macOS 15 Intel, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -100,10 +108,12 @@ jobs:
           name: DirectDrop
           path: package
       - run: python3 tests/mac_smoke.py package/DirectDrop-*.zip shots
+        env:
+          DIAGNOSE: ${{ inputs.diagnose }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: 截图和日志-${{ matrix.os }}
+          name: 截图和日志-${{ matrix.name }}
           path: shots
 
   release:

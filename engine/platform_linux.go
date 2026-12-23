@@ -52,3 +52,6 @@ func platformCanUpdate() bool       { return false }
 func platformInstallUpdate(string, bool, func(string) error) error {
 	return errors.New("not supported")
 }
+
+func platformAccount() string            { return "" }
+func platformOpenAccountSettings() error { return nil }

@@ -5,8 +5,9 @@
 
 一台机器上跑两份：A 是完整的应用（有窗口），B 只有传输引擎，用一个普通文件夹代替 iCloud 云盘。
 真实的 iCloud 同步和首次打开时的系统拦截在这里测不到。
+设了环境变量 DIAGNOSE 时，把截图也写进日志（base64），并报告已发布的旧版本能不能拖动窗口。
 """
-import functools, hashlib, http.server, json, os, plistlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, functools, hashlib, http.server, json, os, plistlib, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = "/Applications/DirectDrop.app"
@@ -38,6 +39,15 @@ def ok(text):
     print("✓", text, flush=True)
 
 
+def drag_window(pid, at, dx, dy):
+    """按住标题栏拖动窗口，返回窗口是不是真的跟着动了。at 是按下的位置，0 是最左边，1 是最右边。"""
+    x, y, w, _ = main_window(pid)
+    run(UI, "move", str(int(x + w * at)), str(y + 20), str(dx), str(dy))
+    time.sleep(0.7)
+    nx, ny, *_ = main_window(pid)
+    return abs(nx - x - dx) < 12 and abs(ny - y - dy) < 12
+
+
 def digest(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
@@ -48,6 +58,8 @@ class Side:
         self.x, self.home, self.recv = x, f"{TMP}/{x}/home", f"{TMP}/{x}/recv"
         self.env = dict(os.environ, DIRECTDROP_HOME=self.home, DIRECTDROP_CLOUD=TMP + "/cloud", DIRECTDROP_DEST=self.recv,
                         DIRECTDROP_NAME="Mac " + x, DIRECTDROP_UPDATE_URL=UPDATE_URL)
+        if x != "B":  # B 读这台机器真实的账户：GitHub 的机器没有登录
+            self.env["DIRECTDROP_ACCOUNTS"] = TMP + "/accounts.plist"
 
     def start(self, *args):
         self.proc = subprocess.Popen([EXE, *args], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -64,6 +76,29 @@ class Side:
         req = urllib.request.Request(f"{base}/api/{path}", headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
                                      data=None if body is None else json.dumps(body).encode())
         return json.load(urllib.request.urlopen(req, timeout=10))
+
+    def open_window(self):
+        self.start()
+        wait("窗口里的页面加载完", lambda: "窗口已就绪" in self.log())
+        assert self.info["native"], "应用退回到了浏览器界面"
+        return wait("主窗口出现", lambda: main_window(self.proc.pid))
+
+    def update(self):
+        """一键更新到 99.0.0，返回新版本的进程号。"""
+        up = self.api("update-check", {})
+        assert up["version"] == "99.0.0" and up["canInstall"], up
+        time.sleep(1.5); shot(f"{self.x}-有新版本")
+        self.api("update", {})
+        try:
+            self.proc.wait(60)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"更新后没有退出：{self.api('state')['me']['update']}")
+        assert plistlib.load(open(APP + "/Contents/Info.plist", "rb"))["CFBundleShortVersionString"] == "99.0.0"
+        pid = wait("新版本自动打开", lambda: subprocess.run(["pgrep", "-f", EXE + "$"], capture_output=True, text=True).stdout.split(), 30)[0]
+        wait("新版本的窗口出现", lambda: main_window(pid))
+        wait("清理旧版本", lambda: not [f for f in os.listdir("/Applications") if f.startswith(".DirectDrop-update")])
+        self.info = wait("新版本的引擎启动", lambda: (i := self.running()) and i["url"] != self.info["url"] and i)
+        return pid
 
     def online(self):
         return [p for p in self.api("state")["peers"] if p["online"]]
@@ -86,8 +121,38 @@ def main_window(pid):
             return x, y, w, h
 
 
+def install(package):
+    d = tempfile.mkdtemp(dir=TMP)
+    run("ditto", "-x", "-k", package, d)
+    shutil.rmtree(APP, ignore_errors=True)
+    run("ditto", d + "/DirectDrop.app", APP)
+
+
+def upgrade_from_released():
+    """从已经发布的上一版更新到这一版，就是用户实际会走的那条路。"""
+    page = run("curl", "-sI", "-o", "/dev/null", "-w", "%{redirect_url}", REPO + "/releases/latest")
+    if "/tag/v" not in page:
+        return print("- 还没有发布过，跳过从旧版本更新")
+    v = page.rsplit("/v", 1)[1]
+    run("curl", "-sfL", "--retry", "3", "-o", TMP + "/old.zip", f"{REPO}/releases/download/v{v}/DirectDrop-{v}.zip")
+    install(TMP + "/old.zip")
+    old = Side("旧版")
+    old.env["DIRECTDROP_CLOUD"] = TMP + "/旧版/cloud"  # 不要出现在 A 和 B 的设备列表里
+    os.makedirs(old.env["DIRECTDROP_CLOUD"])
+    old.open_window()
+    time.sleep(1)
+    if DIAGNOSE:
+        print(f"  {v} 的窗口能拖动：{drag_window(old.proc.pid, 0.5, -60, 25)}")
+    pid = old.update()
+    time.sleep(1.5); shot("旧版-更新后")
+    assert drag_window(pid, 0.5, -60, 25), "更新后的窗口拖不动"
+    os.kill(int(pid), 15)
+    wait("旧版退出", lambda: subprocess.run(["pgrep", "-f", EXE], capture_output=True).returncode)
+    ok(f"从已发布的 {v} 一键更新到这一版")
+
+
 def fake_release():
-    """本机上的假“发布页”：同一个应用，版本号改成 99.0.0，重新签名。"""
+    """本机上的假“发布页”：同一个应用，版本号改成 99.0.0，重新签名。返回“最新版本”的内容。"""
     d = TMP + "/release"
     run("ditto", "-x", "-k", PACKAGE, d + "/app")
     app = d + "/app/DirectDrop.app"
@@ -97,25 +162,40 @@ def fake_release():
     run("codesign", "--force", "--deep", "--sign", "-", app)
     z = d + "/DirectDrop-99.0.0.zip"
     run("ditto", "-c", "-k", "--keepParent", app, z)
-    json.dump({"tag_name": "v99.0.0", "assets": [{"name": os.path.basename(z), "size": os.path.getsize(z), "digest": "sha256:" + digest(z),
-              "browser_download_url": UPDATE_URL.rsplit("/", 1)[0] + "/" + os.path.basename(z)}]}, open(d + "/latest", "w"))
+    return json.dumps({"tag_name": "v99.0.0", "assets": [{"name": os.path.basename(z), "size": os.path.getsize(z), "digest": "sha256:" + digest(z),
+              "browser_download_url": UPDATE_URL.rsplit("/", 1)[0] + "/" + os.path.basename(z)}]})
 
 
 def test():
-    run("ditto", "-x", "-k", PACKAGE, TMP + "/unzipped")
-    shutil.rmtree(APP, ignore_errors=True)
-    run("ditto", TMP + "/unzipped/DirectDrop.app", APP)
-    run("codesign", "--verify", "--deep", "--strict", APP)
-    ok("安装包完整，签名有效：" + run("lipo", "-archs", EXE))
     run("swiftc", "-O", HERE + "/mac_ui.swift", "-o", UI)
     os.makedirs(TMP + "/cloud")
+    service = lambda on: [{"Name": "MOBILE_DOCUMENTS", "Enabled": on}]
+    plistlib.dump({"Accounts": [{"AccountID": "only-mail@icloud.com", "Services": service(False)},
+                                {"AccountID": "ceshi@icloud.com", "Services": service(True)}]}, open(TMP + "/accounts.plist", "wb"))
+    release = fake_release()
+    open(TMP + "/release/latest", "w").write(release)
+    upgrade_from_released()
+    os.remove(TMP + "/release/latest")
 
-    a.start()
-    wait("窗口里的页面加载完", lambda: "窗口已就绪" in a.log())
-    assert a.info["native"], "应用退回到了浏览器界面"
-    x, y, w, h = wait("主窗口出现", lambda: main_window(a.proc.pid))
+    install(PACKAGE)
+    run("codesign", "--verify", "--deep", "--strict", APP)
+    ok("安装包完整，签名有效：" + run("lipo", "-archs", EXE))
+
+    x, y, w, h = a.open_window()
+    wait("显示 iCloud 账户", lambda: a.api("state")["me"]["account"] == "ceshi@icloud.com", 10)
     time.sleep(1); shot("1-首次打开")
-    ok(f"窗口正常打开，{w}×{h}")
+    ok(f"窗口正常打开，{w}×{h}，显示登录的 iCloud 账户")
+
+    assert drag_window(a.proc.pid, 0.5, -60, 25), "按住标题拖不动窗口"
+    assert drag_window(a.proc.pid, 0.9, 60, -25), "按住右上角的账户拖不动窗口"
+    size = lambda: main_window(a.proc.pid)[2:]
+    for what, zoomed in (("放大", True), ("还原", False)):
+        x, y, *_ = main_window(a.proc.pid)
+        run(UI, "double", str(x + 200), str(y + 20))
+        wait("双击标题栏" + what, lambda: (size() != (w, h)) == zoomed, 5)
+        time.sleep(1)
+    x, y, *_ = main_window(a.proc.pid)
+    ok("按住窗口顶部可以拖动窗口，双击可以放大和还原")
 
     b.start("engine")
     wait("两边互相发现并连上", lambda: a.online() and b.online())
@@ -159,26 +239,23 @@ def test():
     wait("面板关闭", lambda: len(run(UI, "windows", str(a.proc.pid)).splitlines()) <= before, 15)
     ok("“选择文件…”按钮打开系统的文件选择面板")
 
-    fake_release()
-    up = a.api("update-check", {})
-    assert up["version"] == "99.0.0" and up["canInstall"], up
-    time.sleep(1.5); shot("6-有新版本")
-    a.api("update", {})
-    try:
-        a.proc.wait(60)
-    except subprocess.TimeoutExpired:
-        raise AssertionError(f"更新后没有退出：{a.api('state')['me']['update']}")
-    assert plistlib.load(open(APP + "/Contents/Info.plist", "rb"))["CFBundleShortVersionString"] == "99.0.0"
-    pid = wait("新版本自动打开", lambda: subprocess.run(["pgrep", "-f", EXE + "$"], capture_output=True, text=True).stdout.split(), 30)[0]
-    wait("新版本的窗口出现", lambda: main_window(pid))
-    wait("清理旧版本", lambda: not [f for f in os.listdir("/Applications") if f.startswith(".DirectDrop-update")])
-    a.info = wait("新版本的引擎启动", lambda: (i := a.running()) and i["url"] != a.info["url"] and i)
+    assert b.api("state")["me"]["account"] == "", "没有登录 iCloud 的机器上不该显示账户"
+    a.api("open-account", {})
+    wait("打开系统设置", lambda: not subprocess.run(["pgrep", "-x", "System Settings"], capture_output=True).returncode, 15)
+    time.sleep(3); shot("6-系统设置")
+    subprocess.run(["pkill", "-x", "System Settings"])
+    ok("“查看是哪个账户”打开系统设置")
+
+    open(TMP + "/release/latest", "w").write(release)
+    a.update()
     wait("新版本重新连上对方", lambda: a.online() and b.online())
     time.sleep(2); shot("7-更新后")
     ok("一键更新：下载、核对、替换、自动重新打开，并重新连上对方")
     assert me["version"] == re.search(r"(\d+\.\d+\.\d+)\.zip$", PACKAGE).group(1), me["version"]
 
 
+REPO = "https://github.com/CrianeZRX/directdrop"
+DIAGNOSE = os.environ.get("DIAGNOSE") == "true"
 PICK_Y = 193  # 窗口里“选择文件…”按钮的纵向位置
 handler = type("H", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None})
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=TMP + "/release"))
@@ -198,6 +275,11 @@ finally:
                      (os.path.expanduser("~/Library/Logs/DirectDrop-window.log"), "window.log")):
         if os.path.exists(src):
             shutil.copy(src, f"{SHOTS}/{dst}")
+    if DIAGNOSE:
+        for f in sorted(f for f in os.listdir(SHOTS) if f.endswith(".png")):
+            run("sips", "-Z", "1000", "-s", "format", "jpeg", "-s", "formatOptions", "60", f"{SHOTS}/{f}", "--out", TMP + "/small.jpg")
+            print("@@@", f + "\n" + base64.encodebytes(open(TMP + "/small.jpg", "rb").read()).decode(), end="")
+        print("@@@ END", flush=True)
     for f in ("A.log", "window.log"):
         if os.path.exists(f"{SHOTS}/{f}"):
             print(f"--- {f}\n" + open(f"{SHOTS}/{f}", errors="replace").read()[-3000:])

@@ -65,6 +65,7 @@ type uiMe struct {
 	Kind      string `json:"kind"`
 	NAT       string `json:"nat"`
 	CloudErr  string `json:"cloudErr"`
+	Account   string `json:"account"`
 	Published bool   `json:"published"`
 	Dest      string `json:"dest"`
 	DestShort string `json:"destShort"`
@@ -99,7 +100,7 @@ func (n *Node) snapshot() uiState {
 	st.Peers, st.Transfers = []uiPeer{}, []uiTransfer{}
 	n.mu.Lock()
 	st.Me = uiMe{
-		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Published: !n.publishedAt.IsZero(),
+		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Account: n.account, Published: !n.publishedAt.IsZero(),
 		Dest: n.cfg.get().Dest, Native: n.native, Version: version,
 	}
 	n.mu.Unlock()
@@ -278,6 +279,8 @@ func (a *apiServer) action(w http.ResponseWriter, r *http.Request) {
 		} else if err = a.n.cloud.remove(q.ID); err == nil {
 			a.n.forgetPeer(q.ID)
 		}
+	case "open-account":
+		err = platformOpenAccountSettings()
 	case "update-check":
 		if e := a.n.update.check(r.Context()); e != nil {
 			log.Printf("检查更新: %v", e)

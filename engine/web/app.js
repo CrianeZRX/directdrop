@@ -14,6 +14,7 @@
     down: svg('<path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/>'),
     check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
     alert: svg('<path d="M12 7v6M12 16.6v.1"/>'),
+    cloud: svg('<path d="M7 18.5a4.2 4.2 0 0 1-.5-8.4 5.6 5.6 0 0 1 10.8 1.2 3.7 3.7 0 0 1-.4 7.2z"/>'),
     x: svg('<path d="M7 7l10 10M17 7 7 17"/>'),
     dots: svg('<path d="M6 12h.1M12 12h.1M18 12h.1"/>'),
   };
@@ -383,6 +384,15 @@
 
     renderUpdate(me.update);
 
+    const acc = $('account');
+    acc.hidden = !me.account;
+    if (acc.dataset.id !== me.account) {
+      acc.dataset.id = me.account;
+      acc.innerHTML = ICON.cloud;
+      acc.append(h('span', null, me.account));
+      acc.title = `登录的 iCloud 账户：${me.account}`;
+    }
+
     $('setup').hidden = peers.length > 0;
     if (!peers.length) {
       const step = $('step-me');
@@ -393,12 +403,15 @@
         text(b, '这台 Mac 还用不了 iCloud 云盘'); text(span, '按上面的提示处理后，这里会自动继续。');
       } else if (me.published) {
         step.className = 'done'; mark.innerHTML = ICON.check;
-        text(b, `这台 Mac 已就绪`); text(span, `“${me.name}”已经登记到你的 iCloud。`);
+        text(b, `这台 Mac 已就绪`);
+        text(span, me.account ? `“${me.name}”登录的 iCloud 账户是 ${me.account}。` : `“${me.name}”已经登记到你的 iCloud。`);
       } else {
         step.className = 'busy'; mark.innerHTML = '';
         text(b, '正在准备这台 Mac…'); text(span, '几秒钟就好。');
       }
       $('step-them').className = me.published ? 'busy' : '';
+      $('see-account').hidden = !!me.account || !me.published;
+      text($('wait-text'), `在那台 Mac 上安装并打开 DirectDrop，并确认登录的${me.account ? `也是 ${me.account}` : '是同一个账户'}。通常不到一分钟就会出现在这里。`);
     }
     $('peers').classList.toggle('multi', peers.length > 1);
     sync($('peers'), peers, createPeer, updatePeer);
@@ -443,6 +456,7 @@
     document.body.textContent = '';
     document.body.append(h('p', { class: 'bye' }, 'DirectDrop 已退出，可以关掉这个页面了。'));
   });
+  $('see-account').addEventListener('click', () => api('open-account'));
   $('clear').addEventListener('click', () => api('clear'));
   $('open-dest').addEventListener('click', () => api('open-dest'));
   $('change-dest').addEventListener('click', () => tell({ do: 'dest' }));
