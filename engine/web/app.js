@@ -160,9 +160,20 @@
     send,
     setDest(path) { api('set-dest', { path }); },
     checkUpdate, // 菜单里的“检查更新…”
+    openLink, // 菜单里的“用连接码连接…”
   };
 
   // ---- 另一台 Mac ----
+  // 自己的名片同步到哪一步了，用一句话说明。
+  function cloudText(me) {
+    const c = me.cloud, waited = c.since ? Math.floor((Date.now() - c.since) / 60e3) : 0;
+    if (c.state === 'uploaded') return '已经上传到你的 iCloud。';
+    if (c.state === 'error') return `没能上传到 iCloud：${c.error}`;
+    if (c.state === 'uploading') {
+      return waited < 1 ? '正在上传到你的 iCloud…' : `还在等 iCloud 上传，已经 ${waited} 分钟了。iCloud 正在传其他文件时会排队。`;
+    }
+    return '已经放进 iCloud 云盘，由系统负责同步。';
+  }
   function describe(p) {
     if (p.online) {
       return {
@@ -173,6 +184,11 @@
     const seen = p.lastSeen ? `上次连上是${when(p.lastSeen)}。` : '';
     const queue = '现在发送的文件会排队，连上后自动传过去。';
     switch (p.hint) {
+      case 'half':
+        return {
+          tone: 'wait', status: '等那台 Mac 粘贴连接码', title: '还差一步',
+          body: '那台 Mac 也要粘贴这台的连接码，两边都做完就会连上。' + queue,
+        };
       case 'connecting':
         return { tone: 'wait', status: '正在连接…', title: '正在连接这台 Mac', body: queue };
       case 'blocked':
@@ -194,6 +210,7 @@
 
   function createPeer(p) {
     const menu = h('div', { class: 'menu', hidden: true },
+      h('button', { type: 'button', class: 'btn', onclick: openLink }, '用连接码连接…'),
       h('button', { type: 'button', class: 'btn danger', onclick: () => api('remove-peer', { id: p.id }) }, '移除这台 Mac'));
     const more = h('div', { class: 'more', hidden: true },
       h('button', {
@@ -214,6 +231,68 @@
         more,
         h('button', { type: 'button', class: 'btn primary', onclick: () => pick(p.id) }, '选择文件…')));
   }
+
+  // ---- 连接码 ----
+  const sheet = $('link');
+  let linkTimer, linkPeer = null, linkError = '';
+  async function refreshCode() {
+    const r = await api('link-code');
+    if (r) $('link-code').value = r.code;
+    $('link-copy').disabled = !$('link-code').value;
+  }
+  function openLink() {
+    if (sheet.open) return;
+    linkPeer = null; linkError = '';
+    $('link-paste').value = '';
+    $('link-out').className = '';
+    $('link-out').querySelector('.mark').textContent = '1';
+    $('link-copy').classList.add('primary');
+    text($('link-copy'), '拷贝连接码');
+    renderLink();
+    sheet.showModal();
+    refreshCode();
+    clearInterval(linkTimer);
+    linkTimer = setInterval(refreshCode, 15e3); // 网络地址可能会变
+  }
+  function copied() {
+    $('link-out').className = 'done';
+    $('link-out').querySelector('.mark').innerHTML = ICON.check;
+    $('link-copy').classList.remove('primary');
+  }
+  function renderLink() {
+    const p = linkPeer && state && state.peers.find((x) => x.id === linkPeer);
+    const li = $('link-in');
+    li.className = linkError ? 'bad' : !p ? '' : p.online ? 'done' : 'busy';
+    const mark = li.querySelector('.mark');
+    if (p && p.online) { mark.innerHTML = ICON.check; copied(); } else mark.textContent = '2';
+    text($('link-state'), linkError || (!p ? '粘贴后会自动开始连接。'
+      : p.online ? `已经连上“${p.name}”。` : `认出了“${p.name}”。等它也粘贴这台 Mac 的连接码，就会连上。`));
+    $('link-paste').hidden = !!p;
+    text($('link-close'), p && p.online ? '完成' : '关闭');
+  }
+  $('link-copy').addEventListener('click', () => {
+    const t = $('link-code');
+    t.select();
+    document.execCommand('copy');
+    window.getSelection().removeAllRanges();
+    copied();
+    text($('link-copy'), '已拷贝，再拷贝一次');
+    if (!$('link-paste').hidden) $('link-paste').focus();
+  });
+  $('link-paste').addEventListener('input', async (e) => {
+    const code = e.target.value.trim();
+    if (!code) { linkError = ''; renderLink(); return; }
+    const r = await fetch('/api/link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (r && r.ok) { linkPeer = j.id; linkError = ''; } else linkError = j.error || '没有成功，请再粘贴一次';
+    renderLink();
+  });
+  sheet.addEventListener('close', () => clearInterval(linkTimer));
+  $('link-close').addEventListener('click', () => sheet.close());
+  for (const b of document.querySelectorAll('[data-link]')) b.addEventListener('click', openLink);
+
   function part(node, name) { return node.querySelector(`[data-part="${name}"]`); }
   function glyph(el, kind) {
     if (el.dataset.kind !== kind) { el.dataset.kind = kind; el.innerHTML = kind === 'laptop' ? ICON.laptop : ICON.desktop; }
@@ -404,15 +483,21 @@
       } else if (me.published) {
         step.className = 'done'; mark.innerHTML = ICON.check;
         text(b, `这台 Mac 已就绪`);
-        text(span, me.account ? `“${me.name}”登录的 iCloud 账户是 ${me.account}。` : `“${me.name}”已经登记到你的 iCloud。`);
+        if (me.cloud.state === 'uploading' || me.cloud.state === 'error') {
+          step.className = me.cloud.state === 'error' ? 'bad' : 'busy';
+          mark.innerHTML = me.cloud.state === 'error' ? ICON.alert : '';
+          text(b, me.cloud.state === 'error' ? '这台 Mac 的信息没能传到 iCloud' : '正在通过 iCloud 告诉另一台 Mac');
+        }
+        text(span, `“${me.name}”的信息${cloudText(me)}${me.account ? `账户是 ${me.account}。` : ''}`);
       } else {
         step.className = 'busy'; mark.innerHTML = '';
         text(b, '正在准备这台 Mac…'); text(span, '几秒钟就好。');
       }
       $('step-them').className = me.published ? 'busy' : '';
       $('see-account').hidden = !!me.account || !me.published;
-      text($('wait-text'), `在那台 Mac 上安装并打开 DirectDrop，并确认登录的${me.account ? `也是 ${me.account}` : '是同一个账户'}。通常不到一分钟就会出现在这里。`);
+      text($('wait-text'), me.cloud.pending ? '已经在 iCloud 里看到另一台 Mac 了，正在等 iCloud 把它的信息下载下来。' : `在那台 Mac 上安装并打开 DirectDrop，并确认登录的${me.account ? `也是 ${me.account}` : '是同一个账户'}。通常不到一分钟就会出现在这里。`);
     }
+    if (sheet.open) renderLink();
     $('peers').classList.toggle('multi', peers.length > 1);
     sync($('peers'), peers, createPeer, updatePeer);
     if (held && !peers.length) closeChoose();
@@ -468,6 +553,7 @@
     $('diag-text').value = r && r.ok ? await r.text() : '暂时读不到诊断信息，请稍后再试。';
     d.hidden = false; d.open = true;
   });
+  $('diag-cloud').addEventListener('click', () => api('open-cloud'));
   $('diag-close').addEventListener('click', () => { $('diag').hidden = true; });
   $('diag-copy').addEventListener('click', () => {
     const t = $('diag-text');

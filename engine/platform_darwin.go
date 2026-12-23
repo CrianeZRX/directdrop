@@ -9,11 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 	"golang.org/x/sys/unix"
 )
 
@@ -53,6 +57,53 @@ func platformKind() string {
 // platformCloudDownload 让系统下载一个还只是占位符的 iCloud 文件。
 func platformCloudDownload(path string) {
 	go output(20*time.Second, "/usr/bin/brctl", "download", path)
+}
+
+// platformDataless：macOS 14 起，没下载的 iCloud 文件看起来和普通文件一样，但内容不在本机。
+func platformDataless(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Flags&0x40000000 != 0 // SF_DATALESS
+}
+
+func platformOS() string {
+	return "macOS " + output(3*time.Second, "/usr/bin/sw_vers", "-productVersion")
+}
+
+// platformCloudItem 向系统查询一个文件的 iCloud 同步状态。
+func platformCloudItem(path string) (item cloudItem) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const lib = "/System/Library/Frameworks/Foundation.framework/Foundation"
+	h, err := purego.Dlopen(lib, purego.RTLD_GLOBAL|purego.RTLD_LAZY)
+	if err != nil {
+		return item
+	}
+	pool := class("NSAutoreleasePool").Send(sel("new"))
+	defer pool.Send(sel("drain"))
+	url := class("NSURL").Send(sel("fileURLWithPath:"), nsString(path))
+	get := func(name string) objc.ID {
+		key, err := purego.Dlsym(h, name)
+		if err != nil {
+			return 0
+		}
+		values := url.Send(sel("resourceValuesForKeys:error:"),
+			class("NSArray").Send(sel("arrayWithObject:"), **(**objc.ID)(unsafe.Pointer(&key))), objc.ID(0))
+		if values == 0 {
+			return 0
+		}
+		return values.Send(sel("objectForKey:"), **(**objc.ID)(unsafe.Pointer(&key)))
+	}
+	yes := func(name string) bool {
+		v := get(name)
+		return v != 0 && objc.Send[bool](v, sel("boolValue"))
+	}
+	item.Ubiquitous = yes("NSURLIsUbiquitousItemKey")
+	item.Uploaded = yes("NSURLUbiquitousItemIsUploadedKey")
+	item.Uploading = yes("NSURLUbiquitousItemIsUploadingKey")
+	if e := get("NSURLUbiquitousItemUploadingErrorKey"); e != 0 {
+		item.Error = goString(e.Send(sel("localizedDescription")))
+	}
+	return item
 }
 
 // platformBypassInterface：如果默认路由走 VPN / 代理的虚拟网卡，返回真正的物理网卡。

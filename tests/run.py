@@ -212,6 +212,48 @@ def t_strangers():
         assert not l.api("B", "state")["peers"][0]["online"], "陌生设备连上了"
 
 
+def t_cloud_renamed():
+    """两台 Mac 各自新建了 DirectDrop，iCloud 把对方的改名成 DirectDrop 2，仍然能互相发现"""
+    with Lab() as l:
+        l.cloud_dir = "DirectDrop 2"
+        _, dt = start_both(l); f = big(l, 5); tid = l.send("A", f); l.finished("A", tid)
+        for x in "AB":
+            assert sorted(os.listdir(f"{l.tmp}/{x}/cloud")) == ["DirectDrop", "DirectDrop 2"], "多建了文件夹"
+        return f"{dt:.1f}s 连上"
+
+
+def t_cloud_stuck():
+    """有一份名片永远下载不下来，不影响发现其他 Mac；诊断信息里能看出来"""
+    with Lab() as l:
+        for x in "AB":
+            os.makedirs(f"{l.tmp}/{x}/cloud/DirectDrop")
+            os.mkfifo(f"{l.tmp}/{x}/cloud/DirectDrop/{'c' * 32}.json")  # 读它会一直卡住
+        _, dt = start_both(l)
+        assert "正在等 iCloud 下载" in l.api("A", "diag"), l.api("A", "diag")
+        return f"{dt:.1f}s 连上"
+
+
+def t_link_code():
+    """iCloud 完全不同步时，两边互相粘贴连接码就能连上；重启之后仍然认识对方"""
+    with Lab(natA="cone", natB="cone", delay="15ms") as l:
+        l.cloud_on = False
+        l.start("A"); l.start("B")
+        code = lambda x: l.wait(lambda: (c := l.api(x, "link-code", {}).get("code")) and "198.51.100" in l.api(x, "diag") and c, 15, "连接码")[0]
+        ca, cb = code("A"), code("B")
+        assert "error" in l.api("A", "link", {"code": ca}), "接受了自己的连接码"
+        assert "error" in l.api("A", "link", {"code": cb[:-6]}), "接受了不完整的连接码"
+        assert l.api("A", "link", {"code": f"给你：{cb}"})["name"] == "Mac B"
+        time.sleep(4)
+        a, b = (l.api(x, "state")["peers"] for x in "AB")
+        assert a[0]["hint"] == "half" and not a[0]["online"] and not b, "只做了一边就连上了"
+        assert l.api("B", "link", {"code": ca})["name"] == "Mac A"
+        s, dt = l.online(20); assert s["peers"][0]["path"] == "互联网直连", s["peers"]
+        l.stop("A"); l.start("A"); l.online(30)
+        time.sleep(66)  # 不在 iCloud 里的名片，一分钟后不能被当成“已删除”
+        assert l.online(5); f = big(l, 5); tid = l.send("A", f); l.finished("A", tid)
+        return f"{dt:.1f}s 连上"
+
+
 def t_nat():
     """对称型 NAT × 普通 NAT，两个方向"""
     out = []

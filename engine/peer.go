@@ -34,6 +34,8 @@ type peer struct {
 	extra     *endpoint // 对称型 NAT 下穿透成功的端口
 	dialing   bool
 	lastSeen  time.Time
+	linked    bool // 刚用连接码加进来，还没有连上过
+	codeOnly  bool // 只靠连接码认识，iCloud 里还没有它的名片
 }
 
 type pingRec struct {
@@ -66,6 +68,11 @@ func (p *peer) session() *session {
 
 func (p *peer) updateCard(d Device) bool {
 	p.mu.Lock()
+	// 连接码和 iCloud 都会带来名片，旧的不能盖掉新的。
+	if d.Updated < p.dev.Updated && p.dev.Updated < time.Now().Add(10*time.Minute).Unix() {
+		p.mu.Unlock()
+		return false
+	}
 	same := d.Updated == p.dev.Updated && d.Name == p.dev.Name && slices.Equal(d.Candidates, p.dev.Candidates)
 	p.dev = d
 	p.mu.Unlock()
@@ -291,7 +298,12 @@ func (p *peer) attach(s *session) {
 	old := p.sess
 	p.sess = s
 	p.lastSeen = time.Now()
+	wasLinked := p.linked
+	p.linked = false
 	p.mu.Unlock()
+	if wasLinked {
+		p.n.savePeers()
+	}
 	if old != nil {
 		old.close("replaced")
 	}
@@ -352,6 +364,8 @@ func (p *peer) ui(myNAT string) uiPeer {
 	recent := time.Since(time.Unix(p.dev.Updated, 0)) < cardHeartbeat+3*time.Minute
 	trying := time.Now().Before(p.fastUntil)
 	switch took := time.Since(p.fastSince); {
+	case p.linked:
+		u.Hint = "half"
 	case trying && took < 15*time.Second:
 		u.Hint = "connecting"
 	case recent && bothHard:

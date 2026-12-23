@@ -9,7 +9,8 @@ const scale = Number(process.argv[3] || 1);
 const now = Date.now();
 
 const me = { name: '小雨的 MacBook Pro', kind: 'laptop', nat: 'cone', cloudErr: '', published: true, account: 'xiaoyu.chen@icloud.com',
-  dest: '/Users/yu/Downloads/DirectDrop', destShort: '~/Downloads/DirectDrop', login: true, canLogin: true, native: true, version: '1.0.0', update: { state: '' } };
+  dest: '/Users/yu/Downloads/DirectDrop', destShort: '~/Downloads/DirectDrop', login: true, canLogin: true, native: true, version: '1.0.0', update: { state: '' },
+  cloud: { state: 'uploaded', error: '', since: 0, pending: 0 } };
 const update = (o) => Object.assign({}, me, { update: Object.assign({ state: 'available', version: '1.2.0', percent: 0, canInstall: true }, o) });
 const imac = { id: 'a1', name: '书房的 iMac', kind: 'desktop', online: true, path: '互联网直连', rtt: 28, lanes: 4, lastSeen: now, hint: '' };
 const air = { id: 'b2', name: 'MacBook Air', kind: 'laptop', online: false, path: '', rtt: 0, lanes: 0, lastSeen: now - 3 * 3600e3, hint: 'offline' };
@@ -31,6 +32,8 @@ const STATES = {
   update: { me: update({}), peers: [imac], transfers: busy },
   updating: { me: update({ state: 'downloading', percent: 43 }), peers: [imac], transfers: [] },
   upfail: { me: update({ state: 'failed', error: '系统不允许替换应用，请到下载页手动更新' }), peers: [imac], transfers: [] },
+  half: { me, peers: [Object.assign({}, air, { hint: 'half', lastSeen: 0 })], transfers: [] },
+  setupwait: { me: Object.assign({}, me, { cloud: { state: 'uploading', error: '', since: now - 4.5 * 60e3, pending: 1 } }), peers: [], transfers: [] },
   setup27: { me: Object.assign({}, me, { account: '' }), peers: [], transfers: [] },
   setup: { me: Object.assign({}, me), peers: [], transfers: [] },
   nocloud: { me: Object.assign({}, me, { published: false, cloudErr: '找不到 iCloud 云盘。请在 系统设置 → Apple 账户 → iCloud 中打开“iCloud 云盘”' }), peers: [], transfers: [] },
@@ -41,7 +44,8 @@ const SHOTS = [
   ['idle', 720, 620, 'light'], ['offline', 720, 620, 'light'], ['blocked', 720, 620, 'dark'],
   ['setup', 720, 620, 'light'], ['nocloud', 720, 620, 'light'], ['multi', 720, 620, 'light'], ['multi', 520, 620, 'dark'],
   ['drag', 720, 620, 'light'], ['diag', 720, 620, 'light'], ['web', 900, 640, 'light'],
-  ['update', 720, 620, 'light'], ['update', 520, 460, 'dark'], ['updating', 720, 620, 'dark'], ['setup27', 720, 620, 'dark'], ['upfail', 520, 620, 'light'],
+  ['update', 720, 620, 'light'], ['update', 520, 460, 'dark'], ['updating', 720, 620, 'dark'], ['setup27', 720, 620, 'dark'], ['setupwait', 720, 620, 'light'],
+  ['link', 720, 620, 'light'], ['link', 520, 460, 'dark'], ['linkbad', 720, 620, 'light'], ['linkhalf', 720, 620, 'light'], ['linkdone', 720, 620, 'dark'], ['half', 720, 620, 'light'], ['upfail', 520, 620, 'light'],
 ];
 
 (async () => {
@@ -49,6 +53,16 @@ const SHOTS = [
   const server = http.createServer((req, res) => {
     const u = req.url.split('?')[0];
     if (u === '/api/diag') return res.end('DirectDrop 1.0.0\n本机: 小雨的 MacBook Pro (a66abacc)\nNAT: cone\niCloud: 正常\n');
+    if (u === '/api/link-code') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"code":"DirectDrop-abc"}'); }
+    if (u === '/api/link') {
+      let body = '';
+      req.on('data', (c) => { body += c; }).on('end', () => {
+        const code = JSON.parse(body).code, bad = code === 'linkbad';
+        res.writeHead(bad ? 409 : 200, { 'Content-Type': 'application/json' });
+        res.end(bad ? '{"error":"连接码不完整，请在另一台 Mac 上重新拷贝"}' : JSON.stringify({ id: 'linkhalf' === code ? 'b2' : 'a1' }));
+      });
+      return;
+    }
     if (u.startsWith('/api/')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"ok":true}'); }
     const f = path.join(web, u === '/' ? 'index.html' : u);
     fs.readFile(f, (err, b) => { res.writeHead(err ? 404 : 200, { 'Content-Type': types[path.extname(f)] || 'text/plain' }); res.end(b); });
@@ -62,13 +76,19 @@ const SHOTS = [
     const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, colorScheme: scheme, deviceScaleFactor: scale, reducedMotion: 'reduce' });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
-    page.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: ${m.text()}`); });
+    page.on('console', (m) => { if (m.type() === 'error' && name !== 'linkbad') problems.push(`${name}: ${m.text()}`); });
     // 模拟原生外壳提供的桥
     if (name !== 'web') await page.addInitScript(() => { window.webkit = { messageHandlers: { dd: { postMessage: (m) => (window.__sent = (window.__sent || []).concat(m)) } } }; });
-    const state = STATES[name] || STATES.busy;
+    const state = STATES[{ link: 'setup27', linkbad: 'setup27', linkhalf: 'half', linkdone: 'busy' }[name] || name] || STATES.busy;
     await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(state)}\n\n` }));
     await page.goto(base);
-    await page.waitForSelector(name.startsWith('setup') || name === 'nocloud' ? '#setup:not([hidden])' : '.peer');
+    await page.waitForSelector(name.startsWith('setup') || name === 'nocloud' || ['link', 'linkbad'].includes(name) ? '#setup:not([hidden])' : '.peer');
+    if (name.startsWith('link')) {
+      if (name === 'link') await page.click('[data-link]'); else await page.evaluate(() => window.dd.openLink());
+      await page.waitForTimeout(100);
+      if (name === 'linkhalf') await page.click('#link-copy');
+      if (name !== 'link') { await page.fill('#link-paste', name); await page.waitForTimeout(200); }
+    }
     if (name === 'drag') await page.evaluate(() => window.dd.dragOver(300, 300));
     if (name === 'diag') { await page.click('#diag-open'); await page.waitForSelector('#diag:not([hidden])'); }
     // 内容不能横向溢出，文字不能被裁到看不见

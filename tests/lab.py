@@ -26,6 +26,7 @@ class Lab:
         self.px = f"dd{os.getpid()}-"  # 命名空间前缀，多个测试可以同时跑
         self.procs, self.engines = [], {}
         self.cloud_delay, self.cloud_on = cloud_delay, True
+        self.cloud_dir = "DirectDrop"  # 对方的名片同步到哪个文件夹
         self.clean()
         for ns in ("macA", "macB", "natA", "natB", "inet"):
             self.sh(f"ip netns add @{ns}; ip -n @{ns} link set lo up")
@@ -75,11 +76,13 @@ class Lab:
         seen = {}
         while self.cloud_on:
             for a, b in ("AB", "BA"):
-                src, dst = f"{self.tmp}/{a}/cloud/DirectDrop", f"{self.tmp}/{b}/cloud/DirectDrop"
+                src, dst = f"{self.tmp}/{a}/cloud/DirectDrop", f"{self.tmp}/{b}/cloud/{self.cloud_dir}"
                 if not os.path.isdir(src):
                     continue
                 own = self.engines.get(a, {}).get("id")
                 for f in os.listdir(src):
+                    if not os.path.isfile(f"{src}/{f}"):
+                        continue
                     data = open(f"{src}/{f}", "rb").read()
                     if (own and own != f[:-5]) or seen.get(f) == data or not f.endswith(".json"):
                         continue

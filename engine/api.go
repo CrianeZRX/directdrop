@@ -61,18 +61,19 @@ type uiState struct {
 }
 
 type uiMe struct {
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	NAT       string `json:"nat"`
-	CloudErr  string `json:"cloudErr"`
-	Account   string `json:"account"`
-	Published bool   `json:"published"`
-	Dest      string `json:"dest"`
-	DestShort string `json:"destShort"`
-	Login     bool   `json:"login"`
-	CanLogin  bool   `json:"canLogin"`
-	Native    bool   `json:"native"`
-	Version   string `json:"version"`
+	Name      string  `json:"name"`
+	Kind      string  `json:"kind"`
+	NAT       string  `json:"nat"`
+	CloudErr  string  `json:"cloudErr"`
+	Account   string  `json:"account"`
+	Published bool    `json:"published"`
+	Cloud     uiCloud `json:"cloud"`
+	Dest      string  `json:"dest"`
+	DestShort string  `json:"destShort"`
+	Login     bool    `json:"login"`
+	CanLogin  bool    `json:"canLogin"`
+	Native    bool    `json:"native"`
+	Version   string  `json:"version"`
 
 	Update uiUpdate `json:"update"`
 }
@@ -100,7 +101,7 @@ func (n *Node) snapshot() uiState {
 	st.Peers, st.Transfers = []uiPeer{}, []uiTransfer{}
 	n.mu.Lock()
 	st.Me = uiMe{
-		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Account: n.account, Published: !n.publishedAt.IsZero(),
+		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Account: n.account, Published: !n.publishedAt.IsZero(), Cloud: n.cloudState,
 		Dest: n.cfg.get().Dest, Native: n.native, Version: version,
 	}
 	n.mu.Unlock()
@@ -224,6 +225,7 @@ func (a *apiServer) action(w http.ResponseWriter, r *http.Request) {
 		Paths []string `json:"paths"`
 		Path  string   `json:"path"`
 		On    bool     `json:"on"`
+		Code  string   `json:"code"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&q); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -278,6 +280,19 @@ func (a *apiServer) action(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("这台 Mac 正在线，不能移除")
 		} else if err = a.n.cloud.remove(q.ID); err == nil {
 			a.n.forgetPeer(q.ID)
+		}
+	case "link-code":
+		var code string
+		code, err = a.n.linkCode()
+		result = map[string]string{"code": code}
+	case "link":
+		var d Device
+		d, err = a.n.link(q.Code)
+		result = map[string]string{"id": d.ID, "name": d.Name}
+	case "open-cloud":
+		var dir string
+		if dir, err = a.n.cloud.ownDir(a.n.id); err == nil {
+			err = platformOpen(dir)
 		}
 	case "open-account":
 		err = platformOpenAccountSettings()
@@ -335,10 +350,11 @@ func (a *apiServer) reveal(id string) error {
 func (n *Node) diagnostics() string {
 	var b strings.Builder
 	n.mu.Lock()
-	fmt.Fprintf(&b, "DirectDrop %s\n本机: %s (%s)\nNAT: %s\niCloud: %s\n名片更新: %s\n地址: %s\n",
-		version, n.name, n.id[:8], n.nat, orDefault(n.cloudErr, "正常"), n.publishedAt.Format(time.DateTime),
+	fmt.Fprintf(&b, "DirectDrop %s · %s\n本机: %s (%s)\nNAT: %s\niCloud: %s\n名片更新: %s\n地址: %s\n",
+		version, platformOS(), n.name, n.id[:8], n.nat, orDefault(n.cloudErr, "正常"), n.publishedAt.Format(time.DateTime),
 		strings.Join(n.published.Candidates, " "))
 	n.mu.Unlock()
+	b.WriteString(n.cloud.describe(n.id))
 	for _, p := range n.peerList() {
 		d := p.card()
 		fmt.Fprintf(&b, "\n设备: %s (%s)\nNAT: %s\n名片更新: %s\n地址: %s\n", d.Name, d.ID[:8], d.NAT,

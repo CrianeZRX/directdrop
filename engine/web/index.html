@@ -26,6 +26,7 @@
       <li id="step-me"><span class="mark"></span><div><b></b><span></span> <button type="button" class="btn link" id="see-account" hidden>查看是哪个账户</button></div></li>
       <li id="step-them"><span class="mark"></span><div><b>等待另一台 Mac</b><span id="wait-text"></span></div></li>
     </ol>
+    <p class="alt"><span>不想等 iCloud？</span><button type="button" class="btn" data-link>用连接码直接连接…</button></p>
   </section>
 
   <section id="peers" class="peers" aria-label="我的其他 Mac"></section>
@@ -52,6 +53,7 @@
     <textarea id="diag-text" readonly spellcheck="false" aria-label="诊断信息"></textarea>
     <div class="diag-acts">
       <button type="button" class="btn" id="diag-copy">拷贝</button>
+      <button type="button" class="btn" id="diag-cloud">打开 iCloud 里的 DirectDrop 文件夹</button>
       <button type="button" class="btn quiet" id="diag-close">关闭</button>
     </div>
   </details>
@@ -66,6 +68,24 @@
     <button type="button" class="btn link" id="quit" hidden>退出</button>
   </footer>
 </main>
+<dialog id="link" class="sheet" aria-labelledby="link-title">
+  <h2 id="link-title">用连接码连接</h2>
+  <p>不经过 iCloud。在<b>两台 Mac 上都</b>打开这个窗口，各做一遍下面两步，不分先后，不在同一个网络也可以。</p>
+  <ol class="steps">
+    <li id="link-out"><span class="mark">1</span><div>
+      <b>拷贝这台 Mac 的连接码，发到另一台</b>
+      <span>两台离得近，拷贝后直接到另一台上粘贴就行；离得远，用“信息”或微信发过去。</span>
+      <button type="button" class="btn primary" id="link-copy" autofocus>拷贝连接码</button>
+    </div></li>
+    <li id="link-in"><span class="mark">2</span><div>
+      <b>粘贴另一台 Mac 的连接码</b>
+      <span id="link-state" role="status"></span>
+      <textarea id="link-paste" rows="2" spellcheck="false" placeholder="点这里，按 ⌘V 粘贴" aria-label="另一台 Mac 的连接码"></textarea>
+    </div></li>
+  </ol>
+  <textarea id="link-code" class="offscreen" readonly tabindex="-1" aria-hidden="true"></textarea>
+  <div class="sheet-acts"><button type="button" class="btn" id="link-close">关闭</button></div>
+</dialog>
 <div id="toast" class="toast" role="alert" hidden></div>
 <script src="app.js"></script>
 </body>

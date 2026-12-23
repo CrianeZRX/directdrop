@@ -203,6 +203,10 @@ func (s *shell) registerClasses() {
 			s.show()
 			s.js("dd.checkUpdate")
 		}),
+		m("ddLink:", func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			s.show()
+			s.js("dd.openLink")
+		}),
 		m("ddAccount:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go s.post("open-account", nil) }),
 		m("ddOpenDest:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go s.post("open-dest", nil) }),
 		m("applicationShouldHandleReopen:hasVisibleWindows:", func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool {
@@ -376,7 +380,8 @@ func (s *shell) buildMenu(app objc.ID) {
 		newMenu("DirectDrop",
 			menuItem("关于 DirectDrop", "orderFrontStandardAboutPanel:", "", 0),
 			menuItem("检查更新…", "ddUpdate:", "", s.delegate),
-			menuItem("查看 iCloud 账户…", "ddAccount:", "", s.delegate), 0,
+			menuItem("查看 iCloud 账户…", "ddAccount:", "", s.delegate),
+			menuItem("用连接码连接…", "ddLink:", "l", s.delegate), 0,
 			menuItem("隐藏 DirectDrop", "hide:", "h", 0), 0,
 			menuItem("退出 DirectDrop", "terminate:", "q", 0)),
 		newMenu("编辑",

@@ -3,7 +3,7 @@
 //   mac_ui click <x> <y>              点一下
 //   mac_ui double <x> <y>             双击
 //   mac_ui move <x> <y> <dx> <dy>     在 (x, y) 按住，移动这么远再松开
-//   mac_ui escape                     按 Esc
+//   mac_ui key <键码> [cmd]           按一个键，可以同时按住 ⌘
 //   mac_ui drag <x> <y> <文件>...     从一个小窗口把文件拖到 (x, y)；输出对方接受的操作
 //   mac_ui web                        打开一个最简单的网页窗口作对照
 // 坐标原点在屏幕左上角。
@@ -61,8 +61,13 @@ case "move":
     for i in 1...20 { post(.leftMouseDragged, CGPoint(x: n[0] + n[2] * Double(i) / 20, y: n[1] + n[3] * Double(i) / 20)) }
     usleep(200_000)
     post(.leftMouseUp, CGPoint(x: n[0] + n[2], y: n[1] + n[3]))
-case "escape":
-    for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap); usleep(100_000) }
+case "key":
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(args[2])!, keyDown: down)
+        e?.flags = args.count > 3 ? .maskCommand : []
+        e?.post(tap: .cghidEventTap)
+        usleep(100_000)
+    }
 case "web":
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)

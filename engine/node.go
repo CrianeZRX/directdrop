@@ -89,9 +89,12 @@ type Node struct {
 	eps         []*endpoint
 	peers       map[string]*peer
 	nat         string
+	self        Device // 最新的名片；iCloud 用不了时也有
 	published   Device
 	publishedAt time.Time
 	cloudErr    string
+	cloudCard   string // 自己的名片在 iCloud 云盘里的位置
+	cloudState  uiCloud
 	account     string // 登录的 iCloud 账户；读不到时为空
 	netSig      string
 }
@@ -110,6 +113,7 @@ func (n *Node) start(ctx context.Context) error {
 	n.checkNetwork()
 	go n.stunLoop()
 	go n.cloudLoop()
+	go n.cloudStatusLoop()
 	go n.networkLoop()
 	return nil
 }
@@ -368,27 +372,35 @@ func (n *Node) refreshCard() {
 		PubKey:   cfg.publicKey(),
 		PunchKey: cfg.PunchKey, Candidates: cands, NAT: nat,
 	}
-	allOnline := true
-	for _, p := range n.peerList() {
+	peers := n.peerList()
+	allOnline := len(peers) > 0
+	for _, p := range peers {
 		allOnline = allOnline && p.session() != nil
 	}
 	n.mu.Lock()
 	n.nat = nat
+	n.self = d
 	// 有设备没连上时，每 10 分钟刷新一次时间，对方据此判断“在线但连不通”还是“没开机”。
-	stale := time.Since(n.publishedAt) > cardHeartbeat && !allOnline
+	// 还没发现任何设备时刷新得勤一些：本机有改动时，iCloud 也会顺便去取别的 Mac 的改动。
+	every := cardHeartbeat
+	if len(peers) == 0 && n.cloudState.State != "uploading" {
+		every = 3 * time.Minute
+	}
+	stale := time.Since(n.publishedAt) > every && !allOnline
 	same := !stale && slices.Equal(n.published.Candidates, d.Candidates) && n.published.NAT == d.NAT && n.published.Name == d.Name
 	n.mu.Unlock()
 	if same && n.cloud.hasCard(n.id) {
 		return
 	}
 	d.Updated = time.Now().Unix()
-	err := n.cloud.publish(d)
+	path, err := n.cloud.publish(d)
 	n.mu.Lock()
 	if err != nil {
 		n.cloudErr = err.Error()
 	} else {
 		n.published, n.publishedAt = d, time.Now()
 		n.cloudErr = ""
+		n.cloudCard = path
 	}
 	n.mu.Unlock()
 	if err == nil {
@@ -553,14 +565,17 @@ func (n *Node) probe(ctx context.Context, e, like *endpoint, wait time.Duration)
 
 func (n *Node) cloudLoop() {
 	for {
-		devs, removed, err := n.cloud.load()
+		devs, removed, pending, err := n.cloud.load(n.id)
 		msg := ""
 		if err != nil {
 			msg = err.Error()
 		}
 		n.mu.Lock()
-		errChanged := n.cloudErr != msg
-		n.cloudErr = msg
+		errChanged := n.cloudErr != msg || n.cloudState.Pending != pending
+		if n.cloudState.Pending != pending {
+			log.Printf("iCloud: 等待下载的名片 %d 个", pending)
+		}
+		n.cloudErr, n.cloudState.Pending = msg, pending
 		n.mu.Unlock()
 		if errChanged {
 			if msg != "" {
@@ -569,8 +584,18 @@ func (n *Node) cloudLoop() {
 			n.hub.changed()
 		}
 		for _, d := range devs {
-			if d.ID != n.id {
-				n.upsertPeer(d)
+			if d.ID == n.id {
+				continue
+			}
+			n.upsertPeer(d)
+			if p := n.peer(d.ID); p != nil {
+				p.mu.Lock()
+				changed := p.codeOnly
+				p.codeOnly = false
+				p.mu.Unlock()
+				if changed {
+					n.savePeers()
+				}
 			}
 		}
 		for _, id := range removed {
@@ -578,6 +603,47 @@ func (n *Node) cloudLoop() {
 		}
 		if !sleep(n.ctx, 2*time.Second) {
 			return
+		}
+	}
+}
+
+// cloudStatusLoop 盯着自己的名片有没有真的传到 iCloud。写进云盘文件夹只是第一步，
+// iCloud 什么时候上传由系统决定，正在传大文件时可能会排很久的队。
+func (n *Node) cloudStatusLoop() {
+	var since time.Time
+	for sleep(n.ctx, 3*time.Second) {
+		n.mu.Lock()
+		path, old := n.cloudCard, n.cloudState
+		n.mu.Unlock()
+		if path == "" {
+			continue
+		}
+		item := platformCloudItem(path)
+		st := uiCloud{Error: item.Error}
+		switch {
+		case item.Error != "":
+			st.State = "error"
+		case !item.Ubiquitous: // 系统没有给出状态
+		case item.Uploaded:
+			st.State = "uploaded"
+		default:
+			st.State = "uploading"
+		}
+		if st.State != "uploading" {
+			since = time.Time{}
+		} else {
+			if since.IsZero() {
+				since = time.Now()
+			}
+			st.Since = since.UnixMilli()
+		}
+		n.mu.Lock()
+		st.Pending = n.cloudState.Pending
+		n.cloudState = st
+		n.mu.Unlock()
+		if st.State != old.State || st.Error != old.Error {
+			log.Printf("名片在 iCloud 中的状态: %s", item)
+			n.hub.changed()
 		}
 	}
 }

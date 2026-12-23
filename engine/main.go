@@ -193,10 +193,18 @@ func singleInstance(path string) (func(), error) {
 
 // ---- 设备缓存：iCloud 还没同步好时也能先用上次的地址去连 ----
 
+type savedPeer struct {
+	Device
+	Linked   bool `json:"linked,omitempty"`
+	CodeOnly bool `json:"codeOnly,omitempty"`
+}
+
 func (n *Node) savePeers() {
-	var devs []Device
+	var devs []savedPeer
 	for _, p := range n.peerList() {
-		devs = append(devs, p.card())
+		p.mu.Lock()
+		devs = append(devs, savedPeer{p.dev, p.linked, p.codeOnly})
+		p.mu.Unlock()
 	}
 	if err := writeJSONAtomic(filepath.Join(n.home, "peers.json"), devs); err != nil {
 		log.Printf("保存设备列表失败: %v", err)
@@ -208,14 +216,22 @@ func (n *Node) loadPeers() {
 	if err != nil {
 		return
 	}
-	var devs []Device
+	var devs []savedPeer
 	json.Unmarshal(b, &devs)
-	for _, d := range devs {
-		if d.valid() && d.ID != n.id && n.peer(d.ID) == nil {
-			n.cloud.remember(d)
+	for _, s := range devs {
+		if d := s.Device; d.valid() && d.ID != n.id && n.peer(d.ID) == nil {
+			if !s.CodeOnly {
+				n.cloud.remember(d)
+			}
 			n.upsertPeer(d)
+			if p := n.peer(d.ID); p != nil {
+				p.mu.Lock()
+				p.linked, p.codeOnly = s.Linked, s.CodeOnly
+				p.mu.Unlock()
+			}
 		}
 	}
+	n.savePeers() // 上面逐个加入时还没有带上这两个标记
 }
 
 // ---- 日志：写文件，同时在内存里留最近一段给“连接诊断” ----

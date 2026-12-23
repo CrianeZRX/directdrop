@@ -7,7 +7,7 @@
 真实的 iCloud 同步和首次打开时的系统拦截在这里测不到。
 设了环境变量 DIAGNOSE 时，把截图也写进日志（base64），并报告已发布的旧版本能不能拖动窗口。
 """
-import base64, functools, hashlib, http.server, json, os, plistlib, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, functools, hashlib, http.server, json, os, plistlib, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = "/Applications/DirectDrop.app"
@@ -128,6 +128,10 @@ class Side:
         self.info = wait("新版本的引擎启动", lambda: (i := self.running()) and i["url"] != self.info["url"] and i)
         return pid
 
+    def diag(self):
+        base, token = re.match(r"(http://[^/]+)/\?k=(\w+)", self.info["url"]).groups()
+        return urllib.request.urlopen(urllib.request.Request(base + "/api/diag", headers={"Authorization": "Bearer " + token}), timeout=10).read().decode()
+
     def online(self):
         return [p for p in self.api("state")["peers"] if p["online"]]
 
@@ -179,6 +183,36 @@ def upgrade_from_released():
     ok(f"从已发布的 {v} 一键更新到这一版")
 
 
+def link_by_code():
+    """不经过 iCloud：在窗口里用真实的按键拷贝自己的连接码、粘贴对方的。"""
+    c = Side("C")
+    c.env["DIRECTDROP_CLOUD"] = TMP + "/C/cloud"  # 和 A 不在同一个 iCloud 里
+    os.makedirs(c.env["DIRECTDROP_CLOUD"])
+    c.start("engine")
+
+    def code():
+        try:
+            return c.api("link-code", {})["code"]
+        except urllib.error.HTTPError:  # 还在探测网络地址
+            return None
+    theirs = wait("C 的连接码", code, 20)
+    run(UI, "key", L, "cmd"); time.sleep(1.5)
+    run(UI, "key", SPACE); time.sleep(1)
+    mine = run("pbpaste")
+    shot("连接码-已拷贝")
+    assert mine.startswith("DirectDrop-"), f"没有拷贝到连接码：{mine[:80]!r}"
+    assert c.api("link", {"code": mine})["name"] == "Mac A"
+    subprocess.run(["pbcopy"], input=theirs, text=True, check=True)
+    run(UI, "key", V, "cmd")
+    wait("粘贴连接码后连上", lambda: a.online() and c.online(), 30)
+    time.sleep(1); shot("连接码-已连上")
+    run(UI, "key", ESC)
+    c.proc.terminate()
+    wait("C 断开", lambda: not a.online(), 30)
+    a.api("remove-peer", {"id": a.api("state")["peers"][0]["id"]})
+    ok("不经过 iCloud，在窗口里拷贝、粘贴连接码就能连上")
+
+
 def fake_release():
     """本机上的假“发布页”：同一个应用，版本号改成 99.0.0，重新签名。返回“最新版本”的内容。"""
     d = TMP + "/release"
@@ -226,6 +260,11 @@ def test():
     x, y, *_ = main_window(a.proc.pid)
     ok("按住窗口顶部可以拖动窗口，双击可以放大和还原")
 
+    link_by_code()
+    text = a.diag()
+    assert "iCloud 文件夹 DirectDrop: 1 项" in text and "（这台 Mac）" in text, text
+    print("\n".join("  " + l for l in text.split("\n最近日志")[0].splitlines()[:8]))
+
     b.start("engine")
     wait("两边互相发现并连上", lambda: a.online() and b.online())
     time.sleep(1.5); shot("2-已连接")
@@ -264,7 +303,7 @@ def test():
         wait("文件选择面板出现", lambda: len(run(UI, "windows", str(a.proc.pid)).splitlines()) > before, 15)
     finally:
         time.sleep(1); shot("5-选择文件")
-    run(UI, "escape")
+    run(UI, "key", ESC)
     wait("面板关闭", lambda: len(run(UI, "windows", str(a.proc.pid)).splitlines()) <= before, 15)
     ok("“选择文件…”按钮打开系统的文件选择面板")
 
@@ -285,6 +324,7 @@ def test():
 
 REPO = "https://github.com/CrianeZRX/directdrop"
 DIAGNOSE = os.environ.get("DIAGNOSE") == "true"
+ESC, SPACE, L, V = "53", "49", "37", "9"
 PICK_Y = 193  # 窗口里“选择文件…”按钮的纵向位置
 handler = type("H", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None})
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=TMP + "/release"))
