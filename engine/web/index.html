@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DirectDrop</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="titlebar" aria-hidden="true">DirectDrop</div>
+<main id="app">
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <section id="setup" class="setup" hidden>
+    <h1>在另一台 Mac 上也打开 DirectDrop</h1>
+    <p class="lead">只要两台 Mac 登录的是同一个 Apple 账户，并且打开了 iCloud 云盘，它们就会自动找到对方。不用填地址，也不用配对。</p>
+    <ol class="steps">
+      <li id="step-me"><span class="mark"></span><div><b></b><span></span></div></li>
+      <li id="step-them"><span class="mark"></span><div><b>等待另一台 Mac</b><span>在那台 Mac 上安装并打开 DirectDrop，通常不到一分钟就会出现在这里。</span></div></li>
+    </ol>
+  </section>
+
+  <section id="peers" class="peers" aria-label="我的其他 Mac"></section>
+
+  <div id="choose" class="choose" hidden>
+    <span id="choose-text"></span>
+    <span id="choose-list" class="choose-list"></span>
+    <button type="button" class="btn quiet" id="choose-cancel">取消</button>
+  </div>
+
+  <section class="transfers" aria-label="传输">
+    <header class="list-head">
+      <h2>传输</h2>
+      <span id="summary" class="summary"></span>
+      <button type="button" class="btn link" id="clear" hidden>清除已结束的</button>
+    </header>
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="empty" hidden></p>
+  </section>
+
+  <details id="diag" class="diag" hidden>
+    <summary>连接诊断</summary>
+    <p>把下面的内容发给帮你排查的人。里面有两台 Mac 的网络地址，不包含任何文件内容。</p>
+    <textarea id="diag-text" readonly spellcheck="false" aria-label="诊断信息"></textarea>
+    <div class="diag-acts">
+      <button type="button" class="btn" id="diag-copy">拷贝</button>
+      <button type="button" class="btn quiet" id="diag-close">关闭</button>
+    </div>
+  </details>
+
+  <footer class="foot">
+    <span class="dest">接收到 <b id="dest"></b></span>
+    <button type="button" class="btn link" id="open-dest">打开</button>
+    <button type="button" class="btn link" id="change-dest" hidden>更改…</button>
+    <span class="grow"></span>
+    <label class="check" id="login-wrap" hidden><input type="checkbox" id="login"> 开机自动启动</label>
+    <button type="button" class="btn link" id="diag-open">连接诊断</button>
+    <button type="button" class="btn link" id="quit" hidden>退出</button>
+  </footer>
+</main>
+<div id="toast" class="toast" role="alert" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

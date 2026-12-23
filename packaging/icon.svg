@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2fd47c"/>
+      <stop offset="1" stop-color="#087a3a"/>
+    </linearGradient>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#04200f" flood-opacity=".32"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#g)" filter="url(#s)"/>
+  <!-- 两台 Mac，中间一条直连的线 -->
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M318 512H706" stroke-width="54"/>
+    <path d="M610 404 718 512 610 620" stroke-width="54"/>
+  </g>
+  <circle cx="290" cy="512" r="62" fill="#fff"/>
+</svg>
