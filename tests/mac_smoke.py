@@ -263,7 +263,8 @@ def test():
     link_by_code()
     text = a.diag()
     assert "iCloud 文件夹 DirectDrop: 1 项" in text and "（这台 Mac）" in text, text
-    print("\n".join("  " + l for l in text.split("\n最近日志")[0].splitlines()[:8]))
+    assert re.search(r"路由: default→\w+\d 1\.1\.1\.1→\w+\d", text) and "公网地址探测" in text, text
+    print("\n".join("  " + l for l in text.split("\n最近日志")[0].splitlines()[:11]))
 
     b.start("engine")
     wait("两边互相发现并连上", lambda: a.online() and b.online())

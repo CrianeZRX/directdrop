@@ -20,6 +20,8 @@ const (
 	birthdaySockets = 256
 	birthdayDelay   = 3 * time.Second // 先给普通打洞一点时间
 	sprayInterval   = 8 * time.Millisecond
+	sprayCount      = 2500 // 撞中的概率已经超过 99.99%，再多只是浪费流量
+	sprayRare       = 1000 // 对方多半不在线时少发一些，撞中的概率仍有 98%
 )
 
 func (p *peer) wantBirthday() bool {
@@ -37,10 +39,11 @@ func (p *peer) maybeBirthday() {
 	theirs := p.dev.NAT
 	iAmHard := mine == "symmetric" && theirs != "symmetric"
 	iAmEasy := mine != "symmetric" && theirs == "symmetric"
-	start := !p.birthday && p.sess == nil && !p.dialing && (iAmHard || iAmEasy) &&
+	start := !p.birthday && p.sess == nil && !p.dialing && (iAmHard || iAmEasy && !p.sprayed) &&
 		time.Since(p.fastSince) > birthdayDelay && time.Now().Before(p.fastUntil)
 	if start {
 		p.birthday = true
+		p.sprayed = iAmEasy
 	}
 	var targets []netip.AddrPort
 	for _, c := range p.dev.Candidates {
@@ -95,7 +98,13 @@ func (p *peer) birthdayEasy(targets []netip.AddrPort) {
 	log.Printf("%s 的网络是对称型 NAT，开始随机端口穿透", p.card().Name)
 	tick := time.NewTicker(sprayInterval)
 	defer tick.Stop()
-	for i := 0; p.wantBirthday(); i++ {
+	p.mu.Lock()
+	count := sprayCount
+	if p.rare {
+		count = sprayRare
+	}
+	p.mu.Unlock()
+	for i := 0; i < count && p.wantBirthday(); i++ {
 		select {
 		case <-p.ctx.Done():
 			return

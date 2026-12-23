@@ -108,9 +108,32 @@ func platformCloudItem(path string) (item cloudItem) {
 
 // platformBypassInterface：如果默认路由走 VPN / 代理的虚拟网卡，返回真正的物理网卡。
 // 这类软件通常会让打洞失败，所以要额外准备一个绑定物理网卡的套接字。
+// 代理软件的“增强模式 / TUN 模式”不一定改默认路由，更常见的是加几条更具体的路由把公网流量引走，
+// 所以要看去公网地址实际走哪块网卡。这两个地址分别落在地址空间的两半。
+var routeProbes = []string{"default", "1.1.1.1", "223.5.5.5"}
+
+func physicalInterface(name string) bool {
+	return strings.HasPrefix(name, "en") || strings.HasPrefix(name, "bridge")
+}
+
+// platformRoutes 给“连接诊断”说明去公网的流量走哪块网卡。
+func platformRoutes() string {
+	var parts []string
+	for _, dst := range routeProbes {
+		parts = append(parts, dst+"→"+orDefault(routeInterface(dst), "无"))
+	}
+	return "路由: " + strings.Join(parts, " ") + "\n"
+}
+
 func platformBypassInterface() string {
-	def := routeInterface("default")
-	if def == "" || strings.HasPrefix(def, "en") || strings.HasPrefix(def, "bridge") {
+	captured := false
+	for _, dst := range routeProbes {
+		if via := routeInterface(dst); via != "" && !physicalInterface(via) {
+			captured = true
+			break
+		}
+	}
+	if !captured {
 		return ""
 	}
 	ifs, err := net.Interfaces()

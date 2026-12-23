@@ -32,7 +32,9 @@ const STATES = {
   update: { me: update({}), peers: [imac], transfers: busy },
   updating: { me: update({ state: 'downloading', percent: 43 }), peers: [imac], transfers: [] },
   upfail: { me: update({ state: 'failed', error: '系统不允许替换应用，请到下载页手动更新' }), peers: [imac], transfers: [] },
-  half: { me, peers: [Object.assign({}, air, { hint: 'half', lastSeen: 0 })], transfers: [] },
+  half: { me, peers: [Object.assign({}, air, { hint: 'silent', lastSeen: 0 })], transfers: [] },
+  nonet: { me: Object.assign({}, me, { public: false }), peers: [Object.assign({}, air, { hint: 'nonet', lastSeen: 0 })], transfers: [] },
+  peernonet: { me, peers: [Object.assign({}, air, { hint: 'peernonet', lastSeen: 0 })], transfers: [] },
   setupwait: { me: Object.assign({}, me, { cloud: { state: 'uploading', error: '', since: now - 4.5 * 60e3, pending: 1 } }), peers: [], transfers: [] },
   setup27: { me: Object.assign({}, me, { account: '' }), peers: [], transfers: [] },
   setup: { me: Object.assign({}, me), peers: [], transfers: [] },
@@ -45,7 +47,7 @@ const SHOTS = [
   ['setup', 720, 620, 'light'], ['nocloud', 720, 620, 'light'], ['multi', 720, 620, 'light'], ['multi', 520, 620, 'dark'],
   ['drag', 720, 620, 'light'], ['diag', 720, 620, 'light'], ['web', 900, 640, 'light'],
   ['update', 720, 620, 'light'], ['update', 520, 460, 'dark'], ['updating', 720, 620, 'dark'], ['setup27', 720, 620, 'dark'], ['setupwait', 720, 620, 'light'],
-  ['link', 720, 620, 'light'], ['link', 520, 460, 'dark'], ['linkbad', 720, 620, 'light'], ['linkhalf', 720, 620, 'light'], ['linkdone', 720, 620, 'dark'], ['half', 720, 620, 'light'], ['upfail', 520, 620, 'light'],
+  ['link', 720, 620, 'light'], ['link', 520, 460, 'dark'], ['linkbad', 720, 620, 'light'], ['linkhalf', 720, 620, 'light'], ['linkdone', 720, 620, 'dark'], ['half', 720, 620, 'light'], ['nonet', 720, 620, 'light'], ['peernonet', 720, 620, 'dark'], ['linknonet', 720, 620, 'light'], ['upfail', 520, 620, 'light'],
 ];
 
 (async () => {
@@ -79,7 +81,7 @@ const SHOTS = [
     page.on('console', (m) => { if (m.type() === 'error' && name !== 'linkbad') problems.push(`${name}: ${m.text()}`); });
     // 模拟原生外壳提供的桥
     if (name !== 'web') await page.addInitScript(() => { window.webkit = { messageHandlers: { dd: { postMessage: (m) => (window.__sent = (window.__sent || []).concat(m)) } } }; });
-    const state = STATES[{ link: 'setup27', linkbad: 'setup27', linkhalf: 'half', linkdone: 'busy' }[name] || name] || STATES.busy;
+    const state = STATES[{ link: 'setup27', linkbad: 'setup27', linkhalf: 'half', linknonet: 'nonet', linkdone: 'busy' }[name] || name] || STATES.busy;
     await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(state)}\n\n` }));
     await page.goto(base);
     await page.waitForSelector(name.startsWith('setup') || name === 'nocloud' || ['link', 'linkbad'].includes(name) ? '#setup:not([hidden])' : '.peer');
@@ -87,7 +89,7 @@ const SHOTS = [
       if (name === 'link') await page.click('[data-link]'); else await page.evaluate(() => window.dd.openLink());
       await page.waitForTimeout(100);
       if (name === 'linkhalf') await page.click('#link-copy');
-      if (name !== 'link') { await page.fill('#link-paste', name); await page.waitForTimeout(200); }
+      if (!['link', 'linknonet'].includes(name)) { await page.fill('#link-paste', name); await page.waitForTimeout(200); }
     }
     if (name === 'drag') await page.evaluate(() => window.dd.dragOver(300, 300));
     if (name === 'diag') { await page.click('#diag-open'); await page.waitForSelector('#diag:not([hidden])'); }

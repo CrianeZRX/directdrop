@@ -157,7 +157,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .sheet .steps .btn { display: block; margin-top: 10px; }
 .sheet .mark { font-size: 12px; font-weight: 600; font-style: normal; }
 .sheet .busy .mark { color: transparent; }
-.sheet .bad #link-state { color: var(--danger); }
+.sheet .bad #link-state, .sheet .bad #link-hint { color: var(--danger); }
 .sheet textarea:not(.offscreen) {
   display: block; width: 100%; margin-top: 10px; padding: 7px 10px; resize: none;
   font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);

@@ -30,6 +30,8 @@ type endpoint struct {
 	cancel context.CancelFunc
 
 	mu      sync.Mutex
+	sendErr string // 最近一次发包失败的原因
+	sendBad int
 	pending map[stunTx]string     // 事务 -> 服务器
 	mapped  map[string]mappedAddr // 服务器地址 -> 我的公网地址
 
@@ -60,7 +62,29 @@ type mappedAddr struct {
 func (e *endpoint) port() int { return e.conn.LocalAddr().(*net.UDPAddr).Port }
 
 func (e *endpoint) write(b []byte, to netip.AddrPort) {
-	e.tr.WriteTo(b, net.UDPAddrFromAddrPort(to))
+	if _, err := e.tr.WriteTo(b, net.UDPAddrFromAddrPort(to)); err != nil {
+		e.mu.Lock()
+		e.sendBad++
+		e.sendErr = fmt.Sprintf("发往 %s: %v", to, err)
+		e.mu.Unlock()
+	}
+}
+
+// describe 给“连接诊断”说明这个端口探测到了什么。
+func (e *endpoint) describe() string {
+	_, kind := e.publicAddrs()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var seen []string
+	for server, m := range e.mapped {
+		seen = append(seen, fmt.Sprintf("%s→%s", server, m.addr))
+	}
+	slices.Sort(seen)
+	s := fmt.Sprintf("端口 %s %d: NAT=%s 公网地址探测 %d 个回应 %s", orDefault(e.label, e.kind), e.port(), kind, len(seen), strings.Join(seen, " "))
+	if e.sendBad > 0 {
+		s += fmt.Sprintf("\n  发包失败 %d 次，最近一次 %s", e.sendBad, e.sendErr)
+	}
+	return s
 }
 
 // pathKey 标识一条路径：从哪个套接字发到哪个对端地址。
@@ -97,6 +121,7 @@ type Node struct {
 	cloudState  uiCloud
 	account     string // 登录的 iCloud 账户；读不到时为空
 	netSig      string
+	strangers   map[string]time.Time
 }
 
 func (n *Node) endpoints() []*endpoint {
@@ -217,7 +242,26 @@ func (n *Node) readLoop(ctx context.Context, e *endpoint) {
 		n.mu.Unlock()
 		if p != nil {
 			p.onPunch(pathKey{e, from}, typ, nonce)
+		} else if id != n.id {
+			n.noteStranger(id, from)
 		}
+	}
+}
+
+// noteStranger：有设备拿着这台 Mac 的名片在找它，但这台还不认识对方。
+// 用连接码时这说明对方已经粘贴了，就差这台也粘贴。
+func (n *Node) noteStranger(id string, from netip.AddrPort) {
+	n.mu.Lock()
+	first := time.Since(n.strangers[id]) > 10*time.Minute
+	if first {
+		if n.strangers == nil || len(n.strangers) > 64 {
+			n.strangers = map[string]time.Time{}
+		}
+		n.strangers[id] = time.Now()
+	}
+	n.mu.Unlock()
+	if first {
+		log.Printf("设备 %s 从 %s 找这台 Mac，但这台还没有它的名片或连接码", id[:8], from)
 	}
 }
 
@@ -765,7 +809,7 @@ func (n *Node) updateBypass() {
 		log.Printf("无法绑定物理网卡 %s: %v", want, err)
 		return
 	}
-	log.Printf("检测到 VPN 或代理接管了默认路由，同时尝试从 %s 直连", want)
+	log.Printf("检测到 VPN 或代理接管了去公网的路由，同时尝试从 %s 直连", want)
 }
 
 func (n *Node) acceptLoop(ctx context.Context, e *endpoint) {

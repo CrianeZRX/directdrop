@@ -21,6 +21,7 @@ func platformName() string                 { n, _ := os.Hostname(); return n }
 func platformKind() string                 { return "desktop" }
 func platformDataless(os.FileInfo) bool    { return false }
 func platformCloudItem(string) cloudItem   { return cloudItem{} }
+func platformRoutes() string               { return "" }
 func platformOS() string                   { return "Linux" }
 func platformCloudDownload(string)         {}
 func platformBypassInterface() string      { return os.Getenv("DIRECTDROP_TEST_BYPASS_IF") }

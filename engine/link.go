@@ -88,6 +88,7 @@ func (n *Node) link(code string) (Device, error) {
 		p.mu.Lock()
 		p.codeOnly = p.codeOnly || isNew
 		p.linked = p.lastSeen.IsZero() && p.sess == nil
+		p.heard = time.Time{}
 		p.mu.Unlock()
 		n.savePeers()
 		p.hurry()

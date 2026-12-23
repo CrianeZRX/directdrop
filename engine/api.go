@@ -67,6 +67,7 @@ type uiMe struct {
 	CloudErr  string  `json:"cloudErr"`
 	Account   string  `json:"account"`
 	Published bool    `json:"published"`
+	Public    bool    `json:"public"` // 探测到了公网地址，别的网络里的 Mac 才找得到这台
 	Cloud     uiCloud `json:"cloud"`
 	Dest      string  `json:"dest"`
 	DestShort string  `json:"destShort"`
@@ -102,7 +103,8 @@ func (n *Node) snapshot() uiState {
 	n.mu.Lock()
 	st.Me = uiMe{
 		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Account: n.account, Published: !n.publishedAt.IsZero(), Cloud: n.cloudState,
-		Dest: n.cfg.get().Dest, Native: n.native, Version: version,
+		Public: n.self.ID == "" || hasPublic(n.self.Candidates),
+		Dest:   n.cfg.get().Dest, Native: n.native, Version: version,
 	}
 	n.mu.Unlock()
 	st.Me.Update = n.update.ui()
@@ -112,7 +114,7 @@ func (n *Node) snapshot() uiState {
 	}
 	st.Me.CanLogin, st.Me.Login = platformLoginItem()
 	for _, p := range n.peerList() {
-		st.Peers = append(st.Peers, p.ui(st.Me.NAT))
+		st.Peers = append(st.Peers, p.ui(st.Me.NAT, st.Me.Public))
 	}
 	n.xfer.mu.Lock()
 	for _, t := range n.xfer.all {
@@ -353,17 +355,35 @@ func (n *Node) diagnostics() string {
 	fmt.Fprintf(&b, "DirectDrop %s · %s\n本机: %s (%s)\nNAT: %s\niCloud: %s\n名片更新: %s\n地址: %s\n",
 		version, platformOS(), n.name, n.id[:8], n.nat, orDefault(n.cloudErr, "正常"), n.publishedAt.Format(time.DateTime),
 		strings.Join(n.published.Candidates, " "))
+	myNAT, myPublic := n.nat, n.self.ID == "" || hasPublic(n.self.Candidates)
 	n.mu.Unlock()
-	b.WriteString(n.cloud.describe(n.id))
+	for _, e := range n.endpoints() {
+		if e.advertised() {
+			b.WriteString(e.describe() + "\n")
+		}
+	}
+	b.WriteString(platformRoutes() + n.cloud.describe(n.id))
 	for _, p := range n.peerList() {
 		d := p.card()
 		fmt.Fprintf(&b, "\n设备: %s (%s)\nNAT: %s\n名片更新: %s\n地址: %s\n", d.Name, d.ID[:8], d.NAT,
 			time.Unix(d.Updated, 0).Format(time.DateTime), strings.Join(d.Candidates, " "))
 		if s := p.session(); s != nil {
 			fmt.Fprintf(&b, "已连接: %s %s 延迟 %s 并发通道 %d\n", s.pathLabel(), s.remote(), s.rtt().Round(time.Millisecond), s.laneCount())
-		} else {
-			fmt.Fprintf(&b, "未连接\n")
+			continue
 		}
+		u := p.ui(myNAT, myPublic)
+		p.mu.Lock()
+		heard := "从没收到过它的包"
+		if !p.heard.IsZero() {
+			heard = "上次收到它的包 " + p.heard.Format(time.DateTime)
+		}
+		var from []string
+		for k := range p.observed {
+			from = append(from, k.addr.String())
+		}
+		slices.Sort(from)
+		fmt.Fprintf(&b, "未连接（%s）: %s %s 打通的路径 %d 条 连接码=%v 仅连接码=%v\n", u.Hint, heard, strings.Join(from, " "), len(p.paths), p.linked, p.codeOnly)
+		p.mu.Unlock()
 	}
 	b.WriteString("\n最近日志:\n")
 	b.WriteString(logs.tail())

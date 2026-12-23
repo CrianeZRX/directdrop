@@ -184,13 +184,26 @@
     const seen = p.lastSeen ? `上次连上是${when(p.lastSeen)}。` : '';
     const queue = '现在发送的文件会排队，连上后自动传过去。';
     switch (p.hint) {
-      case 'half':
+      case 'silent':
         return {
-          tone: 'wait', status: '等那台 Mac 粘贴连接码', title: '还差一步',
-          body: '那台 Mac 也要粘贴这台的连接码，两边都做完就会连上。' + queue,
+          tone: 'bad', status: '还没收到那台 Mac 的回应',
+          title: '还没连上，会一直自动重试',
+          body: '那台 Mac 也要粘贴这台的连接码。两边都粘贴了还是这样，就是两个网络之间暂时打不通：等几分钟，或者关掉 VPN / 代理软件的“增强模式”再看。',
         };
       case 'connecting':
         return { tone: 'wait', status: '正在连接…', title: '正在连接这台 Mac', body: queue };
+      case 'nonet':
+        return {
+          tone: 'bad', status: '这台 Mac 探测不到公网地址',
+          title: '这台 Mac 的网络挡住了直连',
+          body: '探测不到这台 Mac 的公网地址，别的网络里的 Mac 就找不到它。常见原因：没有联网，或者 VPN / 代理软件、防火墙挡住了 UDP。关掉它们后会自动重试；用的是连接码的话，之后要重新拷贝一次发给另一台。',
+        };
+      case 'peernonet':
+        return {
+          tone: 'bad', status: '那台 Mac 探测不到公网地址',
+          title: '那台 Mac 的网络挡住了直连',
+          body: `“${p.name}”给出的地址里没有公网地址，这台找不到它。请在那台 Mac 上看看是否联网、是否开着 VPN / 代理软件；用的是连接码的话，之后在那台上重新拷贝一次发过来。`,
+        };
       case 'blocked':
         return {
           tone: 'bad', status: '两边的网络都不允许直连',
@@ -200,7 +213,7 @@
       case 'unreachable':
         return {
           tone: 'bad', status: '对方在线，但还没连上',
-          title: '正在持续重试',
+          title: '还没连上，会一直自动重试',
           body: '常见原因：VPN 或代理软件开着“增强模式 / TUN 模式”，或者网络禁止了 UDP。暂时关掉它们试试。' + queue,
         };
       default:
@@ -244,7 +257,7 @@
     if (sheet.open) return;
     linkPeer = null; linkError = '';
     $('link-paste').value = '';
-    $('link-out').className = '';
+    $('link-out').classList.remove('done');
     $('link-out').querySelector('.mark').textContent = '1';
     $('link-copy').classList.add('primary');
     text($('link-copy'), '拷贝连接码');
@@ -255,18 +268,29 @@
     linkTimer = setInterval(refreshCode, 15e3); // 网络地址可能会变
   }
   function copied() {
-    $('link-out').className = 'done';
+    $('link-out').classList.add('done');
     $('link-out').querySelector('.mark').innerHTML = ICON.check;
     $('link-copy').classList.remove('primary');
   }
   function renderLink() {
     const p = linkPeer && state && state.peers.find((x) => x.id === linkPeer);
+    const local = !!state && state.me.public === false;
+    $('link-out').classList.toggle('bad', local);
+    text($('link-hint'), local
+      ? '这台 Mac 现在探测不到公网地址，这个连接码只在同一个网络里有用。先看看是否联网、是否开着 VPN / 代理软件，恢复后再拷贝。'
+      : '两台离得近，拷贝后直接到另一台上粘贴就行；离得远，用“信息”或微信发过去。');
     const li = $('link-in');
     li.className = linkError ? 'bad' : !p ? '' : p.online ? 'done' : 'busy';
     const mark = li.querySelector('.mark');
     if (p && p.online) { mark.innerHTML = ICON.check; copied(); } else mark.textContent = '2';
     text($('link-state'), linkError || (!p ? '粘贴后会自动开始连接。'
-      : p.online ? `已经连上“${p.name}”。` : `认出了“${p.name}”。等它也粘贴这台 Mac 的连接码，就会连上。`));
+      : p.online ? `已经连上“${p.name}”。`
+      : p.hint === 'blocked' ? `认出了“${p.name}”，但两边的网络都不允许直连。让其中一台换个网络，比如连上手机热点。`
+      : p.hint === 'nonet' ? `认出了“${p.name}”，但这台 Mac 探测不到公网地址，对方找不到它。先看看是否联网、是否开着 VPN / 代理软件。`
+      : p.hint === 'peernonet' ? `认出了“${p.name}”，但这个连接码里没有公网地址。请在那台 Mac 上检查网络，然后重新拷贝一次。`
+      : p.hint === 'unreachable' ? `认出了“${p.name}”，还没连上，正在继续尝试。`
+      : p.hint === 'silent' ? `认出了“${p.name}”，还没收到它的回应。它也要粘贴这台 Mac 的连接码；两边都粘贴后最多等两三分钟。`
+      : `认出了“${p.name}”，正在连接…`));
     $('link-paste').hidden = !!p;
     text($('link-close'), p && p.online ? '完成' : '关闭');
   }

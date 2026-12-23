@@ -245,13 +245,46 @@ def t_link_code():
         assert l.api("A", "link", {"code": f"给你：{cb}"})["name"] == "Mac B"
         time.sleep(4)
         a, b = (l.api(x, "state")["peers"] for x in "AB")
-        assert a[0]["hint"] == "half" and not a[0]["online"] and not b, "只做了一边就连上了"
+        assert a[0]["hint"] in ("connecting", "silent") and not a[0]["online"] and not b, "只做了一边就连上了"
         assert l.api("B", "link", {"code": ca})["name"] == "Mac A"
         s, dt = l.online(20); assert s["peers"][0]["path"] == "互联网直连", s["peers"]
         l.stop("A"); l.start("A"); l.online(30)
         time.sleep(66)  # 不在 iCloud 里的名片，一分钟后不能被当成“已删除”
         assert l.online(5); f = big(l, 5); tid = l.send("A", f); l.finished("A", tid)
         return f"{dt:.1f}s 连上"
+
+
+def t_link_late():
+    """一边是对称型 NAT，两边粘贴连接码的时间错开了：到约定的时刻一起发力，仍然能连上"""
+    with Lab(natA="symmetric", natB="cone", delay="15ms") as l:
+        l.cloud_on = False
+        timing = dict(DIRECTDROP_TEST_TIMING="6,40,30")  # 快速模式 6 秒；每 40 秒约定一次，每次 30 秒
+        l.start("A", **timing); l.start("B", **timing)
+        code = lambda x: l.wait(lambda: (c := l.api(x, "link-code", {}).get("code")) and "198.51.100" in l.api(x, "diag") and c, 15, "连接码")[0]
+        ca, cb = code("A"), code("B")
+        l.api("A", "link", {"code": cb})
+        time.sleep(9)  # A 的快速模式已经结束
+        l.api("B", "link", {"code": ca})
+        _, dt = l.online(75)
+        hint = l.api("A", "diag")
+        assert "随机端口穿透" in hint + l.api("B", "diag"), "不是靠随机端口穿透连上的"
+        f = big(l, 5); tid = l.send("B", f); l.finished("B", tid)
+        return f"粘贴后 {dt:.0f}s 连上"
+
+
+def t_no_public():
+    """一台 Mac 探测不到公网地址（UDP 出不去）：两边都说明原因，而不是一直显示“正在连接”"""
+    with Lab(natA="cone", natB="cone") as l:
+        l.cloud_on = False
+        timing = dict(DIRECTDROP_TEST_TIMING="4,600,2")
+        l.start("A", DIRECTDROP_STUN="203.0.113.77:3478", **timing); l.start("B", **timing)  # A 问的服务器不存在
+        cb = l.wait(lambda: (c := l.api("B", "link-code", {}).get("code")) and "198.51.100" in l.api("B", "diag") and c, 15, "连接码")[0]
+        ca = l.wait(lambda: l.api("A", "link-code", {}).get("code"), 15, "A 的连接码")[0]
+        assert l.api("A", "state")["me"]["public"] is False and l.api("B", "state")["me"]["public"] is True
+        l.api("A", "link", {"code": cb}); l.api("B", "link", {"code": ca})
+        hint = lambda x: l.api(x, "state")["peers"][0]["hint"]
+        l.wait(lambda: hint("A") == "nonet" and hint("B") == "peernonet", 30, "两边说明原因")
+        assert "探测 0 个回应" in l.api("A", "diag"), l.api("A", "diag")
 
 
 def t_nat():

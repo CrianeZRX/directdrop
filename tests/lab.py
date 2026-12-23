@@ -98,7 +98,8 @@ class Lab:
     def start(self, x, **env):
         e = dict(os.environ, DIRECTDROP_HOME=f"{self.tmp}/{x}/home", DIRECTDROP_CLOUD=f"{self.tmp}/{x}/cloud",
                  DIRECTDROP_DEST=f"{self.tmp}/{x}/recv", DIRECTDROP_NAME=f"Mac {x}",
-                 DIRECTDROP_STUN="203.0.113.1:3478,203.0.113.2:3478", **env)
+                 DIRECTDROP_STUN="203.0.113.1:3478,203.0.113.2:3478")
+        e.update(env)
         p = subprocess.Popen(["ip", "netns", "exec", f"{self.px}mac{x}", BIN, "engine"], env=e, stdout=subprocess.PIPE,
                              stderr=open(f"{self.tmp}/{x}/stderr", "a"), text=True)
         line = json.loads(p.stdout.readline())
