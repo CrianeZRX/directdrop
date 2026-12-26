@@ -109,6 +109,12 @@ type Node struct {
 	home    string
 	native  bool // 界面运行在原生窗口里
 
+	tail        atomic.Pointer[tailNetwork]
+	tailMu      sync.Mutex
+	tailChecked time.Time
+	saveMu      sync.Mutex
+	routesMu    sync.Mutex
+	publishKick chan struct{}
 	mu          sync.Mutex
 	eps         []*endpoint
 	peers       map[string]*peer
@@ -136,6 +142,10 @@ func (n *Node) start(ctx context.Context) error {
 		return err
 	}
 	n.checkNetwork()
+	// 先还原配对缓存，避免云盘线程先写回不完整的设备列表。
+	n.publishKick = make(chan struct{}, 1)
+	n.loadPeers()
+	go n.publishLoop()
 	go n.stunLoop()
 	go n.cloudLoop()
 	go n.cloudStatusLoop()
@@ -227,6 +237,9 @@ func (n *Node) readLoop(ctx context.Context, e *endpoint) {
 		pkt := buf[:c]
 		if isStun(pkt) {
 			n.onStun(e, pkt)
+			continue
+		}
+		if tailRange(from.Addr()) && (!n.tail.Load().active() || e.kind != epMain) {
 			continue
 		}
 		typ, id, nonce, ok := parsePunch(pkt, key)
@@ -390,11 +403,18 @@ func (n *Node) onStun(e *endpoint, pkt []byte) {
 const cardHeartbeat = 10 * time.Minute
 
 func (n *Node) refreshCard() {
+	n.routesMu.Lock()
+	defer n.routesMu.Unlock()
+	tail := n.tail.Load()
 	cands := n.localCandidates()
+	var port uint16
 	nat := "unknown"
 	for _, e := range n.endpoints() {
 		if !e.advertised() {
 			continue
+		}
+		if e.kind == epMain {
+			port = uint16(e.port())
 		}
 		mapped, kind := e.publicAddrs()
 		for _, a := range mapped {
@@ -406,24 +426,54 @@ func (n *Node) refreshCard() {
 			nat = kind
 		}
 	}
-	slices.Sort(cands)
-	if len(cands) > 32 {
-		cands = cands[:32]
-	}
+	cands = tail.prioritize(cands, port)
 	cfg := n.cfg.get()
 	d := Device{
 		Proto: protoVersion, ID: n.id, Name: n.name, Kind: n.kind,
 		PubKey:   cfg.publicKey(),
 		PunchKey: cfg.PunchKey, Candidates: cands, NAT: nat,
+		Port: port, Tailscale: tail.active(), Updated: time.Now().Unix(),
 	}
+	n.mu.Lock()
+	n.nat = nat
+	changed := !sameRoutes(n.self, d)
+	n.self = d
+	n.mu.Unlock()
+	if changed {
+		for _, p := range n.peerList() {
+			if s := p.session(); s != nil {
+				s.notifyRoutes()
+			}
+		}
+		n.hub.changed()
+	}
+	// 多个端口的 STUN 回调可以合并。iCloud 写入慢时，新地址仍可立即用于
+	// 连接码和已建立的会话，写入完成后再发布最新一份名片。
+	select {
+	case n.publishKick <- struct{}{}:
+	default:
+	}
+}
+
+func (n *Node) publishLoop() {
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-n.publishKick:
+			n.publishCard()
+		}
+	}
+}
+
+func (n *Node) publishCard() {
 	peers := n.peerList()
 	allOnline := len(peers) > 0
 	for _, p := range peers {
 		allOnline = allOnline && p.session() != nil
 	}
 	n.mu.Lock()
-	n.nat = nat
-	n.self = d
+	d := n.self
 	// 有设备没连上时，每 10 分钟刷新一次时间，对方据此判断“在线但连不通”还是“没开机”。
 	// 还没发现任何设备时刷新得勤一些：本机有改动时，iCloud 也会顺便去取别的 Mac 的改动。
 	every := cardHeartbeat
@@ -431,12 +481,11 @@ func (n *Node) refreshCard() {
 		every = 3 * time.Minute
 	}
 	stale := time.Since(n.publishedAt) > every && !allOnline
-	same := !stale && slices.Equal(n.published.Candidates, d.Candidates) && n.published.NAT == d.NAT && n.published.Name == d.Name
+	same := !stale && sameRoutes(n.published, d) && n.published.Name == d.Name
 	n.mu.Unlock()
 	if same && n.cloud.hasCard(n.id) {
 		return
 	}
-	d.Updated = time.Now().Unix()
 	path, err := n.cloud.publish(d)
 	n.mu.Lock()
 	if err != nil {
@@ -448,7 +497,7 @@ func (n *Node) refreshCard() {
 	}
 	n.mu.Unlock()
 	if err == nil {
-		log.Printf("名片已更新: NAT=%s 地址=%s", nat, strings.Join(cands, " "))
+		log.Printf("名片已更新: NAT=%s 地址=%s", d.NAT, strings.Join(d.Candidates, " "))
 	}
 	n.hub.changed()
 }
@@ -759,6 +808,7 @@ func (n *Node) networkLoop() {
 				clear(e.mapped)
 				e.mu.Unlock()
 			}
+			go n.refreshCard() // Tailscale / 局域网地址不依赖 STUN 返回
 			go n.stunRound()
 			for _, p := range n.peerList() {
 				p.hurry()
@@ -784,6 +834,7 @@ func (n *Node) checkNetwork() bool {
 	changed := sig != n.netSig
 	n.netSig = sig
 	n.mu.Unlock()
+	changed = n.refreshTail(changed) || changed
 	if changed {
 		n.updateBypass()
 	}
@@ -817,6 +868,11 @@ func (n *Node) acceptLoop(ctx context.Context, e *endpoint) {
 		conn, err := e.ln.Accept(ctx)
 		if err != nil {
 			return
+		}
+		if addr, ok := conn.RemoteAddr().(*net.UDPAddr); ok && tailRange(addr.AddrPort().Addr()) &&
+			(!n.tail.Load().active() || e.kind != epMain) {
+			conn.CloseWithError(1, "overlay disabled")
+			continue
 		}
 		if e.laneAccept != nil {
 			go e.laneAccept(conn)

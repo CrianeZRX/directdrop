@@ -348,3 +348,22 @@ func platformAccount() string {
 func platformOpenAccountSettings() error {
 	return exec.Command("/usr/bin/open", "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings").Run()
 }
+
+// 只读状态；Finder 启动的应用没有终端里的 PATH。显式指定 CLI 模式，
+// 不启动图形界面、不登录、不更改用户的路由或 VPN 开关。
+func platformTailStatus() []byte {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, path := range []string{"/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"} {
+		if _, err := os.Stat(path); err == nil {
+			cmd := exec.CommandContext(ctx, path, "status", "--json")
+			cmd.Env = append(os.Environ(), "TAILSCALE_BE_CLI=1")
+			data, err := cmd.Output()
+			if err == nil {
+				return data
+			}
+			break
+		}
+	}
+	return nil
+}

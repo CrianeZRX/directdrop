@@ -89,6 +89,9 @@ func (n *Node) clientTLS(want string) *tls.Config {
 
 func quicConfig() *quic.Config {
 	return &quic.Config{
+		// Tailscale 的 MTU 为 1280，要给 IPv6 和 UDP 头留空间。
+		// 握手沿用 QUIC 最小包长，连通后再由路径 MTU 探测增大。
+		InitialPacketSize:              1200,
 		HandshakeIdleTimeout:           5 * time.Second,
 		MaxIdleTimeout:                 15 * time.Second,
 		KeepAlivePeriod:                4 * time.Second,

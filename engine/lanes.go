@@ -232,7 +232,7 @@ func (s *session) closeLanes() {
 
 // lanesOK：靠撞端口才打通的路径（对称型 NAT）没法再开新端口。
 func (s *session) lanesOK() bool {
-	if s.ep == nil || s.ep.kind == epPunch || !s.alive() {
+	if s.ep == nil || s.ep.kind == epPunch || !s.alive() || s.viaTailscale() {
 		return false
 	}
 	if s.isLAN() {
@@ -302,6 +302,9 @@ func (s *session) laneSocket(ctx context.Context, set *laneSetup) (*endpoint, []
 	port := uint16(ep.port())
 	var addrs []string
 	for _, ip := range localIPs(bind) {
+		if tailRange(ip) {
+			continue
+		}
 		addrs = append(addrs, netip.AddrPortFrom(ip, port).String())
 	}
 	if !s.isLAN() {
@@ -320,7 +323,7 @@ func (s *session) laneSocket(ctx context.Context, set *laneSetup) (*endpoint, []
 			return nil, nil, errLaneLater
 		}
 		for _, a := range mapped {
-			if !slices.Contains(addrs, a.String()) {
+			if !tailRange(a.Addr()) && !slices.Contains(addrs, a.String()) {
 				addrs = append(addrs, a.String())
 			}
 		}
@@ -331,6 +334,9 @@ func (s *session) laneSocket(ctx context.Context, set *laneSetup) (*endpoint, []
 func (s *session) punchLane(ep *endpoint, targets []netip.AddrPort) {
 	key := s.p.card().PunchKey
 	for _, t := range targets {
+		if tailRange(t.Addr()) {
+			continue
+		}
 		ep.write(buildPunch(punchPing, s.p.n.id, rand.Uint64(), key), t)
 	}
 }

@@ -95,7 +95,6 @@ func runEngine(native bool) error {
 	if err := n.start(ctx); err != nil {
 		return err
 	}
-	n.loadPeers()
 	go n.xfer.loop()
 	go n.update.loop(ctx)
 	go n.accountLoop()
@@ -200,6 +199,9 @@ type savedPeer struct {
 }
 
 func (n *Node) savePeers() {
+	// 名片可能同时从云盘、连接码和已认证的会话到达。快照和写入要一起串行化。
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
 	var devs []savedPeer
 	for _, p := range n.peerList() {
 		p.mu.Lock()
@@ -217,21 +219,31 @@ func (n *Node) loadPeers() {
 		return
 	}
 	var devs []savedPeer
-	json.Unmarshal(b, &devs)
-	for _, s := range devs {
-		if d := s.Device; d.valid() && d.ID != n.id && n.peer(d.ID) == nil {
-			if !s.CodeOnly {
-				n.cloud.remember(d)
-			}
-			n.upsertPeer(d)
-			if p := n.peer(d.ID); p != nil {
-				p.mu.Lock()
-				p.linked, p.codeOnly = s.Linked, s.CodeOnly
-				p.mu.Unlock()
-			}
-		}
+	if err := json.Unmarshal(b, &devs); err != nil {
+		log.Printf("无法读取设备缓存: %v", err)
+		return
 	}
-	n.savePeers() // 上面逐个加入时还没有带上这两个标记
+	// 启动时一次性恢复所有标记，再开始重连。逐台调用 upsertPeer 会把
+	// 还没加载完的列表写回磁盘，中途退出时可能丢失仅用连接码配对的设备。
+	n.mu.Lock()
+	var restored []*peer
+	for _, saved := range devs {
+		d := saved.Device
+		if !d.valid() || d.ID == n.id || n.peers[d.ID] != nil {
+			continue
+		}
+		if !saved.CodeOnly {
+			n.cloud.remember(d)
+		}
+		p := newPeer(n, d)
+		p.linked, p.codeOnly = saved.Linked, saved.CodeOnly
+		n.peers[d.ID] = p
+		restored = append(restored, p)
+	}
+	n.mu.Unlock()
+	for _, p := range restored {
+		go p.run()
+	}
 }
 
 // ---- 日志：写文件，同时在内存里留最近一段给“连接诊断” ----

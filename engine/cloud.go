@@ -26,6 +26,8 @@ type Device struct {
 	PunchKey   []byte   `json:"punchKey"`
 	Candidates []string `json:"candidates"`
 	NAT        string   `json:"nat"`
+	Port       uint16   `json:"port,omitempty"` // 主套接字实际监听的端口
+	Tailscale  bool     `json:"tailscale,omitempty"`
 	Updated    int64    `json:"updated"`
 }
 
@@ -156,6 +158,7 @@ func (c *cloudStore) hasCard(id string) bool {
 func (c *cloudStore) remove(id string) error {
 	c.mu.Lock()
 	delete(c.seen, id)
+	delete(c.missingSince, id)
 	c.mu.Unlock()
 	dirs, err := c.dirs()
 	if err != nil {
@@ -202,14 +205,25 @@ func cardName(name string) (id string, placeholder bool) {
 func (c *cloudStore) load(self string) (devs []Device, removed []string, pending int, err error) {
 	dirs, err := c.dirs()
 	if err != nil {
+		c.mu.Lock()
+		clear(c.missingSince)
+		c.mu.Unlock()
 		return nil, nil, 0, err
 	}
+	devs, removed, pending = c.loadDirs(self, dirs)
+	return devs, removed, pending, nil
+}
+
+func (c *cloudStore) loadDirs(self string, dirs []string) (devs []Device, removed []string, pending int) {
+	// 目录没读全时仍接收可读的新名片，但不能据此判定其他设备已被删除。
+	complete := true
 	present, paths := map[string]bool{}, map[string]bool{}
 	best := map[string]Device{}
 	waiting := map[string]bool{}
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			complete = false
 			c.note(dir, cloudAccessError(err).Error())
 			continue
 		}
@@ -227,7 +241,11 @@ func (c *cloudStore) load(self string) (devs []Device, removed []string, pending
 			}
 			paths[path] = true
 			fi, err := e.Info()
-			if err != nil || fi.Size() > 64<<10 {
+			if err != nil {
+				complete = false
+				continue
+			}
+			if fi.Size() > 64<<10 {
 				continue
 			}
 			if platformDataless(fi) {
@@ -251,7 +269,7 @@ func (c *cloudStore) load(self string) (devs []Device, removed []string, pending
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for p := range c.files {
-		if !paths[p] && !c.files[p].reading && c.files[p].ok {
+		if complete && !paths[p] && !c.files[p].reading && c.files[p].ok {
 			delete(c.files, p)
 		}
 	}
@@ -259,7 +277,7 @@ func (c *cloudStore) load(self string) (devs []Device, removed []string, pending
 		c.seen[id] = d
 	}
 	for id, d := range c.seen {
-		if present[id] {
+		if !complete || present[id] {
 			delete(c.missingSince, id)
 			devs = append(devs, d)
 			continue
@@ -278,7 +296,7 @@ func (c *cloudStore) load(self string) (devs []Device, removed []string, pending
 			devs = append(devs, d)
 		}
 	}
-	return devs, removed, pending, nil
+	return devs, removed, pending
 }
 
 // read 读一个名片文件。没下载的文件要等 iCloud 下载，可能很久甚至永远没有结果，

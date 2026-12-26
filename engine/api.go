@@ -61,34 +61,39 @@ type uiState struct {
 }
 
 type uiMe struct {
-	Name      string  `json:"name"`
-	Kind      string  `json:"kind"`
-	NAT       string  `json:"nat"`
-	CloudErr  string  `json:"cloudErr"`
-	Account   string  `json:"account"`
-	Published bool    `json:"published"`
-	Public    bool    `json:"public"` // 探测到了公网地址，别的网络里的 Mac 才找得到这台
-	Cloud     uiCloud `json:"cloud"`
-	Dest      string  `json:"dest"`
-	DestShort string  `json:"destShort"`
-	Login     bool    `json:"login"`
-	CanLogin  bool    `json:"canLogin"`
-	Native    bool    `json:"native"`
-	Version   string  `json:"version"`
+	Name           string  `json:"name"`
+	Kind           string  `json:"kind"`
+	NAT            string  `json:"nat"`
+	CloudErr       string  `json:"cloudErr"`
+	Account        string  `json:"account"`
+	Published      bool    `json:"published"`
+	Public         bool    `json:"public"`
+	Tailscale      bool    `json:"tailscale"`
+	AllowTailscale bool    `json:"allowTailscale"`
+	Cloud          uiCloud `json:"cloud"`
+	Dest           string  `json:"dest"`
+	DestShort      string  `json:"destShort"`
+	Login          bool    `json:"login"`
+	CanLogin       bool    `json:"canLogin"`
+	Native         bool    `json:"native"`
+	Version        string  `json:"version"`
 
 	Update uiUpdate `json:"update"`
 }
 
 type uiPeer struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Online   bool   `json:"online"`
-	Path     string `json:"path"`
-	RTT      int64  `json:"rtt"`
-	Lanes    int    `json:"lanes"`
-	LastSeen int64  `json:"lastSeen"`
-	Hint     string `json:"hint"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Online      bool   `json:"online"`
+	Path        string `json:"path"`
+	RTT         int64  `json:"rtt"`
+	Lanes       int    `json:"lanes"`
+	LastSeen    int64  `json:"lastSeen"`
+	Hint        string `json:"hint"`
+	CodeOnly    bool   `json:"codeOnly"`
+	CardUpdated int64  `json:"cardUpdated"`
+	Tailscale   bool   `json:"tailscale"`
 }
 
 type uiTransfer struct {
@@ -103,8 +108,9 @@ func (n *Node) snapshot() uiState {
 	n.mu.Lock()
 	st.Me = uiMe{
 		Name: n.name, Kind: n.kind, NAT: n.nat, CloudErr: n.cloudErr, Account: n.account, Published: !n.publishedAt.IsZero(), Cloud: n.cloudState,
-		Public: n.self.ID == "" || hasPublic(n.self.Candidates),
-		Dest:   n.cfg.get().Dest, Native: n.native, Version: version,
+		Public:    n.self.ID == "" || hasPublic(n.self.Candidates),
+		Tailscale: n.tail.Load().active(), AllowTailscale: n.cfg.get().AllowTailscale,
+		Dest: n.cfg.get().Dest, Native: n.native, Version: version,
 	}
 	n.mu.Unlock()
 	st.Me.Update = n.update.ui()
@@ -270,6 +276,8 @@ func (a *apiServer) action(w http.ResponseWriter, r *http.Request) {
 		} else {
 			err = a.n.cfg.setDest(q.Path)
 		}
+	case "tailscale":
+		err = a.n.setTailscale(q.On)
 	case "login":
 		err = platformSetLoginItem(q.On)
 	case "reconnect":
@@ -362,11 +370,19 @@ func (n *Node) diagnostics() string {
 			b.WriteString(e.describe() + "\n")
 		}
 	}
+	if t := n.tail.Load(); !n.cfg.get().AllowTailscale {
+		b.WriteString("Tailscale 选项未启用，使用局域网或互联网直连\n")
+	} else if t.active() {
+		fmt.Fprintf(&b, "Tailscale 已连接，检测到本机地址 %d 个，同账户 Mac %d 台（仅供已配对设备重连）\n", len(t.local), len(t.macs))
+	} else {
+		b.WriteString("未检测到已连接的 Tailscale 接口\n")
+	}
 	b.WriteString(platformRoutes() + n.cloud.describe(n.id))
 	for _, p := range n.peerList() {
 		d := p.card()
 		fmt.Fprintf(&b, "\n设备: %s (%s)\nNAT: %s\n名片更新: %s\n地址: %s\n", d.Name, d.ID[:8], d.NAT,
 			time.Unix(d.Updated, 0).Format(time.DateTime), strings.Join(d.Candidates, " "))
+		fmt.Fprintf(&b, "名片含 Tailscale 地址: %t\n", d.Tailscale)
 		if s := p.session(); s != nil {
 			fmt.Fprintf(&b, "已连接: %s %s 延迟 %s 并发通道 %d\n", s.pathLabel(), s.remote(), s.rtt().Round(time.Millisecond), s.laneCount())
 			continue

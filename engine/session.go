@@ -18,14 +18,15 @@ import (
 
 // msg 是控制流上的消息：4 字节长度 + JSON。
 type msg struct {
-	T      string    `json:"t"`
-	ID     string    `json:"id,omitempty"`
-	Reason string    `json:"reason,omitempty"`
-	Offer  *manifest `json:"offer,omitempty"`
-	Have   []byte    `json:"have,omitempty"` // 位图：已经收到的块
-	Bytes  int64     `json:"bytes,omitempty"`
-	Lane   int       `json:"lane,omitempty"`
-	Addrs  []string  `json:"addrs,omitempty"`
+	T      string       `json:"t"`
+	ID     string       `json:"id,omitempty"`
+	Reason string       `json:"reason,omitempty"`
+	Offer  *manifest    `json:"offer,omitempty"`
+	Have   []byte       `json:"have,omitempty"` // 位图：已经收到的块
+	Bytes  int64        `json:"bytes,omitempty"`
+	Lane   int          `json:"lane,omitempty"`
+	Addrs  []string     `json:"addrs,omitempty"`
+	Routes *routeUpdate `json:"routes,omitempty"`
 }
 
 const (
@@ -47,7 +48,8 @@ type session struct {
 	ep    *endpoint // 主通道所在的端口
 	since time.Time
 
-	wmu sync.Mutex
+	wmu          sync.Mutex
+	routeChanged chan struct{}
 
 	lmu      sync.Mutex
 	lanes    []*lane
@@ -62,7 +64,8 @@ func newSession(p *peer, conn *quic.Conn, ctl *quic.Stream, ep *endpoint) *sessi
 	useBBR(conn)
 	s := &session{
 		p: p, conn: conn, ctl: ctl, ep: ep, since: time.Now(),
-		freed: make(chan struct{}), setups: map[int]*laneSetup{}, nextLane: 2,
+		routeChanged: make(chan struct{}, 1),
+		freed:        make(chan struct{}), setups: map[int]*laneSetup{}, nextLane: 2,
 	}
 	if p.isDialer() {
 		s.nextLane = 1 // 两端各用奇数和偶数编号，同时发起也不会撞
@@ -83,6 +86,8 @@ func (s *session) isLAN() bool { return isLANAddr(s.remote().Addr()) }
 func (s *session) pathLabel() string {
 	a := s.remote().Addr()
 	switch {
+	case s.viaTailscale():
+		return "经 Tailscale"
 	case isLANAddr(a):
 		return "局域网直连"
 	case cgnatPrefix.Contains(a) || fakeipPrefix.Contains(a):
@@ -120,6 +125,7 @@ func (s *session) send(m msg) error {
 func (s *session) run() {
 	// 发一个空消息，让对方的 AcceptStream 立刻返回。
 	s.send(msg{T: "hello"})
+	go s.shareRoutes()
 	go s.acceptChunks(s.conn)
 	go s.tune()
 	s.p.n.xfer.onSession(s)
@@ -148,6 +154,10 @@ func (s *session) readControl() error {
 		var m msg
 		if err := json.Unmarshal(b, &m); err != nil {
 			return err
+		}
+		if m.T == "routes" {
+			s.receiveRoutes(m.Routes)
+			continue
 		}
 		if !s.onLaneMsg(m) {
 			s.p.n.xfer.onMessage(s, m)

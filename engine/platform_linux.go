@@ -59,3 +59,5 @@ func platformInstallUpdate(string, bool, func(string) error) error {
 
 func platformAccount() string            { return "" }
 func platformOpenAccountSettings() error { return nil }
+
+func platformTailStatus() []byte { return []byte(os.Getenv("DIRECTDROP_TEST_TAILSCALE_STATUS")) }

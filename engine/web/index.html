@@ -21,12 +21,12 @@
 
   <section id="setup" class="setup" hidden>
     <h1>在另一台 Mac 上也打开 DirectDrop</h1>
-    <p class="lead">只要两台 Mac 登录的是同一个 Apple 账户，并且打开了 iCloud 云盘，它们就会自动找到对方。不用填地址，也不用配对。</p>
+    <p class="lead">两台 Mac 登录同一个 Apple 账户并打开 iCloud 云盘后，DirectDrop 会通过云盘交换网络地址。也可以互换连接码来配对。</p>
     <ol class="steps">
       <li id="step-me"><span class="mark"></span><div><b></b><span></span> <button type="button" class="btn link" id="see-account" hidden>查看是哪个账户</button></div></li>
       <li id="step-them"><span class="mark"></span><div><b>等待另一台 Mac</b><span id="wait-text"></span></div></li>
     </ol>
-    <p class="alt"><span>不想等 iCloud？</span><button type="button" class="btn" data-link>用连接码直接连接…</button></p>
+    <p class="alt"><span>不想等 iCloud？</span><button type="button" class="btn" data-link>用连接码连接…</button></p>
   </section>
 
   <section id="peers" class="peers" aria-label="我的其他 Mac"></section>
@@ -49,7 +49,11 @@
 
   <details id="diag" class="diag" hidden>
     <summary>连接诊断</summary>
-    <p>把下面的内容发给帮你排查的人。里面有两台 Mac 的网络地址，不包含任何文件内容。</p>
+    <div class="network-option">
+      <label class="check"><input type="checkbox" id="tailscale" aria-describedby="tailscale-note" disabled> 允许使用 Tailscale</label>
+      <span id="tailscale-note" role="status"></span>
+    </div>
+    <p>诊断信息包含两台 Mac 的网络地址。分享前请先检查。</p>
     <textarea id="diag-text" readonly spellcheck="false" aria-label="诊断信息"></textarea>
     <div class="diag-acts">
       <button type="button" class="btn" id="diag-copy">拷贝</button>
@@ -70,11 +74,11 @@
 </main>
 <dialog id="link" class="sheet" aria-labelledby="link-title">
   <h2 id="link-title">用连接码连接</h2>
-  <p>不经过 iCloud。在<b>两台 Mac 上都</b>打开这个窗口，各做一遍下面两步，不分先后，不在同一个网络也可以。</p>
+  <p>在<b>两台 Mac 上都</b>打开这个窗口，各做一遍下面两步，不分先后。只与自己的 Mac 交换连接码。</p>
   <ol class="steps">
     <li id="link-out"><span class="mark">1</span><div>
       <b>拷贝这台 Mac 的连接码，发到另一台</b>
-      <span id="link-hint">两台离得近，拷贝后直接到另一台上粘贴就行；离得远，用“信息”或微信发过去。</span>
+      <span id="link-hint"></span>
       <button type="button" class="btn primary" id="link-copy" autofocus>拷贝连接码</button>
     </div></li>
     <li id="link-in"><span class="mark">2</span><div>

@@ -174,6 +174,15 @@
     }
     return '已经放进 iCloud 云盘，由系统负责同步。';
   }
+  const optionalTail = '也可以在两台 Mac 的“连接诊断”里允许使用 Tailscale。';
+  const tailUnavailable = '暂未检测到 Tailscale。请单独打开 Tailscale 并连接，DirectDrop 仍会尝试直连。';
+  function tailscaleHint(p) {
+    const me = state.me;
+    if (!me.allowTailscale) return '';
+    if (!me.tailscale) return tailUnavailable;
+    if (!p.tailscale) return '请在对方的“连接诊断”里也允许使用 Tailscale，并加入同一个 Tailscale 网络。仍未连上时，互换一次新连接码。';
+    return '请确认两台 Mac 都在线，已加入同一个 Tailscale 网络，并打开了 DirectDrop。';
+  }
   function describe(p) {
     if (p.online) {
       return {
@@ -183,6 +192,25 @@
     }
     const seen = p.lastSeen ? `上次连上是${when(p.lastSeen)}。` : '';
     const queue = '现在发送的文件会排队，连上后自动传过去。';
+    if (p.hint === 'connecting') {
+      return { tone: 'wait', status: '正在连接…', title: '正在连接这台 Mac', body: queue };
+    }
+    const hint = tailscaleHint(p);
+    const stale = p.codeOnly && p.cardUpdated && Date.now() - p.cardUpdated > 15 * 60e3;
+    const card = stale ? `上次更新地址是${when(p.cardUpdated)}。` : '';
+    if (hint) {
+      return {
+        tone: 'off', status: '未连接', title: '正在重试跨网连接',
+        body: (p.hint === 'silent' ? '请确认两边都粘贴了对方的连接码。' : card) + hint +
+          (stale && p.tailscale ? '仍未连上时，互换一次新连接码。' : ''),
+      };
+    }
+    if (stale) {
+      return {
+        tone: 'off', status: '未连接', title: '还在使用上次收到的地址',
+        body: card + '如果换过网络，请在两台 Mac 上互换新连接码。' + optionalTail,
+      };
+    }
     switch (p.hint) {
       case 'silent':
         return {
@@ -190,13 +218,11 @@
           title: '还没连上，会一直自动重试',
           body: '那台 Mac 也要粘贴这台的连接码。两边都粘贴了还是这样，就是两个网络之间暂时打不通：等几分钟，或者关掉 VPN / 代理软件的“增强模式”再看。',
         };
-      case 'connecting':
-        return { tone: 'wait', status: '正在连接…', title: '正在连接这台 Mac', body: queue };
       case 'nonet':
         return {
           tone: 'bad', status: '这台 Mac 探测不到公网地址',
           title: '这台 Mac 的网络挡住了直连',
-          body: '探测不到这台 Mac 的公网地址，别的网络里的 Mac 就找不到它。常见原因：没有联网，或者 VPN / 代理软件、防火墙挡住了 UDP。关掉它们后会自动重试；用的是连接码的话，之后要重新拷贝一次发给另一台。',
+          body: '请检查联网状态和 UDP 是否可用。恢复后如果仍未连上，请互换新连接码。' + optionalTail,
         };
       case 'peernonet':
         return {
@@ -208,7 +234,7 @@
         return {
           tone: 'bad', status: '两边的网络都不允许直连',
           title: '这两个网络之间无法直连',
-          body: '两台 Mac 所在的网络都限制得很严（常见于公司网络和部分手机热点）。让其中一台换个网络，比如连上手机热点，就能连上。',
+          body: '可以让其中一台换个网络。' + optionalTail,
         };
       case 'unreachable':
         return {
@@ -217,7 +243,7 @@
           body: '常见原因：VPN 或代理软件开着“增强模式 / TUN 模式”，或者网络禁止了 UDP。暂时关掉它们试试。' + queue,
         };
       default:
-        return { tone: 'off', status: '未连接', title: '对方没有打开 DirectDrop，或者正在睡眠', body: seen + queue };
+        return { tone: 'off', status: '未连接', title: '请确认另一台 Mac 已唤醒并打开了 DirectDrop', body: seen + queue };
     }
   }
 
@@ -274,18 +300,22 @@
   }
   function renderLink() {
     const p = linkPeer && state && state.peers.find((x) => x.id === linkPeer);
-    const local = !!state && state.me.public === false;
+    const me = state && state.me;
+    const local = me && !me.tailscale && me.public === false;
+    const hint = p && tailscaleHint(p);
     $('link-out').classList.toggle('bad', local);
-    text($('link-hint'), local
-      ? '这台 Mac 现在探测不到公网地址，这个连接码只在同一个网络里有用。先看看是否联网、是否开着 VPN / 代理软件，恢复后再拷贝。'
-      : '两台离得近，拷贝后直接到另一台上粘贴就行；离得远，用“信息”或微信发过去。');
+    text($('link-hint'), me && me.allowTailscale
+      ? me.tailscale ? '已检测到 Tailscale。请在对方的“连接诊断”里也允许使用，并加入同一个 Tailscale 网络。' : tailUnavailable
+      : local ? '暂时探测不到公网地址。可以在局域网连接。' + optionalTail
+      : '可以直接粘贴到另一台 Mac，也可以通过“信息”或微信发过去。');
     const li = $('link-in');
     li.className = linkError ? 'bad' : !p ? '' : p.online ? 'done' : 'busy';
     const mark = li.querySelector('.mark');
     if (p && p.online) { mark.innerHTML = ICON.check; copied(); } else mark.textContent = '2';
     text($('link-state'), linkError || (!p ? '粘贴后会自动开始连接。'
-      : p.online ? `已经连上“${p.name}”。`
-      : p.hint === 'blocked' ? `认出了“${p.name}”，但两边的网络都不允许直连。让其中一台换个网络，比如连上手机热点。`
+      : p.online ? `已经连上“${p.name}” · ${p.path}`
+      : hint ? `认出了“${p.name}”。${p.hint === 'silent' ? '另一台 Mac 也要粘贴这台的连接码。' : ''}${hint}`
+      : p.hint === 'blocked' ? `认出了“${p.name}”，但两边的网络限制了直连。可以换个网络。${optionalTail}`
       : p.hint === 'nonet' ? `认出了“${p.name}”，但这台 Mac 探测不到公网地址，对方找不到它。先看看是否联网、是否开着 VPN / 代理软件。`
       : p.hint === 'peernonet' ? `认出了“${p.name}”，但这个连接码里没有公网地址。请在那台 Mac 上检查网络，然后重新拷贝一次。`
       : p.hint === 'unreachable' ? `认出了“${p.name}”，还没连上，正在继续尝试。`
@@ -519,7 +549,10 @@
       }
       $('step-them').className = me.published ? 'busy' : '';
       $('see-account').hidden = !!me.account || !me.published;
-      text($('wait-text'), me.cloud.pending ? '已经在 iCloud 里看到另一台 Mac 了，正在等 iCloud 把它的信息下载下来。' : `在那台 Mac 上安装并打开 DirectDrop，并确认登录的${me.account ? `也是 ${me.account}` : '是同一个账户'}。通常不到一分钟就会出现在这里。`);
+      text($('wait-text'), me.cloud.pending ? '已经在 iCloud 里看到另一台 Mac 了，正在等 iCloud 把它的信息下载下来。'
+        : me.allowTailscale && !me.tailscale ? tailUnavailable + '也可以互换连接码配对。'
+        : me.tailscale ? '已检测到 Tailscale。两台 Mac 加入同一个 Tailscale 网络并允许使用后，如果没有自动出现，请互换连接码配对。'
+        : `在那台 Mac 上打开 DirectDrop，并确认登录的${me.account ? `也是 ${me.account}` : '是同一个账户'}。跨网直连有困难时，${optionalTail}`);
     }
     if (sheet.open) renderLink();
     $('peers').classList.toggle('multi', peers.length > 1);
@@ -540,6 +573,7 @@
     $('change-dest').hidden = !native;
     $('login-wrap').hidden = !me.canLogin;
     $('login').checked = me.login;
+    renderTailscale(me);
 
     if (!readySent) { readySent = true; if (native) tell({ do: 'ready' }); }
   }
@@ -570,12 +604,41 @@
   $('open-dest').addEventListener('click', () => api('open-dest'));
   $('change-dest').addEventListener('click', () => tell({ do: 'dest' }));
   $('login').addEventListener('change', (e) => api('login', { on: e.target.checked }));
-  $('diag-open').addEventListener('click', async () => {
+  let savingTailscale = false;
+  function renderTailscale(me) {
+    if (savingTailscale) return;
+    $('tailscale').disabled = false;
+    $('tailscale').checked = !!me.allowTailscale;
+    text($('tailscale-note'), !me.allowTailscale
+      ? '可选，默认只用局域网和互联网直连。启用时请在两台 Mac 上都勾选，并加入同一个 Tailscale 网络。'
+      : me.tailscale ? '已检测到 Tailscale。仍需通过 iCloud 或连接码配对，实际路径见上方连接状态。' : tailUnavailable);
+  }
+  $('tailscale').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    savingTailscale = e.target.disabled = true;
+    text($('tailscale-note'), '正在保存…');
+    const saved = await api('tailscale', { on });
+    savingTailscale = false;
+    renderTailscale(saved ? { ...state.me, allowTailscale: on } : state.me);
+    if (saved && !$('diag').hidden) refreshDiag();
+  });
+
+  let diagRequest = 0;
+  async function refreshDiag() {
+    const id = ++diagRequest;
+    $('diag-copy').disabled = true;
+    $('diag-text').value = '正在读取诊断信息…';
+    const info = await fetch('/api/diag').then(r => r.ok ? r.text() : null).catch(() => null);
+    if (id !== diagRequest) return;
+    $('diag-text').value = info || '暂时读不到诊断信息，请稍后再试。';
+    $('diag-copy').disabled = !info;
+  }
+  $('diag-open').addEventListener('click', () => {
     const d = $('diag');
     if (!d.hidden) { d.hidden = true; return; }
-    const r = await fetch('/api/diag').catch(() => null);
-    $('diag-text').value = r && r.ok ? await r.text() : '暂时读不到诊断信息，请稍后再试。';
     d.hidden = false; d.open = true;
+    document.querySelector('.foot').scrollIntoView({ block: 'nearest' });
+    refreshDiag();
   });
   $('diag-cloud').addEventListener('click', () => api('open-cloud'));
   $('diag-close').addEventListener('click', () => { $('diag').hidden = true; });

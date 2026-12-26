@@ -21,6 +21,7 @@ type Config struct {
 	Dest     string `json:"dest"`     // 接收目录
 	LoginSet bool   `json:"loginSet"` // 已经替用户打开过一次“开机自动启动”
 
+	AllowTailscale bool   `json:"allowTailscale,omitempty"`
 	UpdateNotified string `json:"updateNotified,omitempty"` // 已经发过系统通知的新版本
 }
 
@@ -90,6 +91,18 @@ func (s *configStore) setUpdateNotified(v string) {
 	defer s.mu.Unlock()
 	s.c.UpdateNotified = v
 	s.save()
+}
+
+func (s *configStore) setTailscale(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.c.AllowTailscale
+	s.c.AllowTailscale = on
+	if err := s.save(); err != nil {
+		s.c.AllowTailscale = old
+		return err
+	}
+	return nil
 }
 
 func (s *configStore) markLoginSet() {

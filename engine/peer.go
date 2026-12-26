@@ -23,26 +23,27 @@ type peer struct {
 	cancel context.CancelFunc
 	kick   chan struct{}
 
-	mu        sync.Mutex
-	dev       Device
-	sess      *session
-	observed  map[pathKey]time.Time // 对方的包实际来自哪里，可能不在名片上
-	pings     map[uint64]pingRec
-	paths     map[pathKey]time.Duration // 已验证双向可达的路径
-	firstPath time.Time
-	fastSince time.Time
-	fastUntil time.Time
-	birthday  bool
-	extra     *endpoint // 对称型 NAT 下穿透成功的端口
-	dialing   bool
-	lastSeen  time.Time
-	linked    bool      // 刚用连接码加进来，还没有连上过
-	heard     time.Time // 上一次收到对方的打洞包：它在线，并且有这台 Mac 的名片
-	interest  time.Time // 最近一次有理由相信能连上：新名片、连接码、对方的包、用户要求
-	burstAt   int64     // 上一次进入的约定时段
-	sprayed   bool      // 这一轮已经撞过端口了
-	rare      bool      // 很久没有对方的消息，少发一些包
-	codeOnly  bool      // 只靠连接码认识，iCloud 里还没有它的名片
+	mu           sync.Mutex
+	dev          Device
+	sess         *session
+	observed     map[pathKey]time.Time // 对方的包实际来自哪里，可能不在名片上
+	pings        map[uint64]pingRec
+	paths        map[pathKey]time.Duration // 已验证双向可达的路径
+	firstPath    time.Time
+	fastSince    time.Time
+	fastUntil    time.Time
+	birthday     bool
+	extra        *endpoint // 对称型 NAT 下穿透成功的端口
+	dialing      bool
+	lastSeen     time.Time
+	linked       bool      // 刚用连接码加进来，还没有连上过
+	heard        time.Time // 上一次收到对方的打洞包：它在线，并且有这台 Mac 的名片
+	interest     time.Time // 最近一次有理由相信能连上：新名片、连接码、对方的包、用户要求
+	burstAt      int64     // 上一次进入的约定时段
+	sprayed      bool      // 这一轮已经撞过端口了
+	rare         bool      // 很久没有对方的消息，少发一些包
+	lastRecovery time.Time // 上一次用本机 Tailscale 的同账户 Mac 地址尝试重连
+	codeOnly     bool      // 只靠连接码认识，iCloud 里还没有它的名片
 }
 
 type pingRec struct {
@@ -151,7 +152,7 @@ func (p *peer) updateCard(d Device) bool {
 		p.mu.Unlock()
 		return false
 	}
-	same := d.Updated == p.dev.Updated && d.Name == p.dev.Name && slices.Equal(d.Candidates, p.dev.Candidates)
+	same := d.Updated == p.dev.Updated && d.Name == p.dev.Name && sameRoutes(d, p.dev)
 	p.dev = d
 	if !same {
 		p.interest = time.Now()
@@ -233,6 +234,10 @@ func (p *peer) endpoints() []*endpoint {
 
 func (p *peer) pingAll() {
 	eps := p.endpoints()
+	tail := p.n.tail.Load()
+	p.n.mu.Lock()
+	onlyPeer := len(p.n.peers) == 1
+	p.n.mu.Unlock()
 	p.mu.Lock()
 	now := time.Now()
 	for k, r := range p.pings {
@@ -253,9 +258,17 @@ func (p *peer) pingAll() {
 			addrs = append(addrs, a)
 		}
 	}
+	if !connected && tail.active() && now.Sub(p.lastRecovery) >= 15*time.Second {
+		p.lastRecovery = now
+		addrs = append(addrs, tail.recoverRoutes(p.dev, onlyPeer)...)
+	}
 	var targets []pathKey
 	for _, e := range eps {
 		for _, a := range addrs {
+			// 绑定物理网卡的旁路不能通过虚拟网卡到达对方。
+			if tailRange(a.Addr()) && (e.kind != epMain || !tail.active()) {
+				continue
+			}
 			targets = append(targets, pathKey{e, a})
 		}
 	}
@@ -278,6 +291,9 @@ func (p *peer) pingAll() {
 }
 
 func (p *peer) ping(k pathKey) {
+	if tailRange(k.addr.Addr()) && !p.n.tail.Load().active() {
+		return
+	}
 	nonce := rand.Uint64()
 	p.mu.Lock()
 	p.pings[nonce] = pingRec{k, time.Now()}
@@ -348,8 +364,9 @@ func (p *peer) dial() {
 		return
 	}
 	type cand struct {
-		k    pathKey
-		cost time.Duration
+		k        pathKey
+		priority int
+		cost     time.Duration
 	}
 	var cands []cand
 	p.mu.Lock()
@@ -358,11 +375,19 @@ func (p *peer) dial() {
 		if upgrade && !isLANAddr(k.addr.Addr()) {
 			continue
 		}
-		cands = append(cands, cand{k, rtt + pathPenalty(k.addr.Addr())})
+		cands = append(cands, cand{k, pathPriority(k.addr.Addr(), p.n.tail.Load().active()), rtt})
 	}
 	p.mu.Unlock()
-	slices.SortFunc(cands, func(a, b cand) int { return int(a.cost - b.cost) })
+	slices.SortFunc(cands, func(a, b cand) int {
+		if a.priority != b.priority {
+			return a.priority - b.priority
+		}
+		return int(a.cost - b.cost)
+	})
 	for _, c := range cands[:min(3, len(cands))] {
+		if tailRange(c.k.addr.Addr()) && !p.n.tail.Load().active() {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(p.ctx, 6*time.Second)
 		conn, err := c.k.ep.tr.Dial(ctx, net.UDPAddrFromAddrPort(c.k.addr), p.n.clientTLS(p.id), quicConfig())
 		if err != nil {
@@ -384,6 +409,11 @@ func (p *peer) dial() {
 // attach 启用新会话并替换旧的。旧会话上未完成的传输会在新会话上续传。
 func (p *peer) attach(s *session) {
 	p.mu.Lock()
+	if tailRange(s.remote().Addr()) && !p.n.tail.Load().active() {
+		p.mu.Unlock()
+		s.close("overlay disabled")
+		return
+	}
 	old := p.sess
 	p.sess = s
 	p.lastSeen = time.Now()
@@ -423,22 +453,30 @@ var (
 
 func isLANAddr(a netip.Addr) bool {
 	a = a.Unmap()
-	return a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLoopback()
+	return (a.IsPrivate() && !tailV6.Contains(a)) || a.IsLinkLocalUnicast() || a.IsLoopback()
 }
 
-// pathPenalty：延迟接近时优先真正的直连，而不是套了一层 VPN 的路径。
-func pathPenalty(a netip.Addr) time.Duration {
-	if cgnatPrefix.Contains(a) || fakeipPrefix.Contains(a) {
-		return 40 * time.Millisecond
+// 同一局域网优先。跨网时优先使用已验证可达的 Tailscale 路径，
+// 它的地址不随外部网络切换。没有组网路径时仍支持原有的公网直连。
+func pathPriority(a netip.Addr, tailActive bool) int {
+	switch {
+	case isLANAddr(a):
+		return 0
+	case tailActive && tailRange(a):
+		return 1
+	case tailRange(a) || fakeipPrefix.Contains(a):
+		return 3
+	default:
+		return 2
 	}
-	return 0
 }
 
 // ui 给出界面需要的信息。连不上时用一句人话说明原因和办法。
 func (p *peer) ui(myNAT string, myPublic bool) uiPeer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	u := uiPeer{ID: p.id, Name: p.dev.Name, Kind: p.dev.Kind}
+	u := uiPeer{ID: p.id, Name: p.dev.Name, Kind: p.dev.Kind,
+		CodeOnly: p.codeOnly, CardUpdated: time.Unix(p.dev.Updated, 0).UnixMilli(), Tailscale: p.dev.Tailscale}
 	if !p.lastSeen.IsZero() {
 		u.LastSeen = p.lastSeen.UnixMilli()
 	}
